@@ -1,10 +1,14 @@
 import io
+import re
+from zipfile import ZipFile
 from datetime import datetime, date
-from decimal import Decimal
-from fastapi import APIRouter, Depends, HTTPException, Request, UploadFile, File
+from decimal import Decimal, InvalidOperation
+from fastapi import APIRouter, Depends, HTTPException, Request, UploadFile, File, Form
+from fastapi.responses import Response
 from sqlalchemy import func
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
-from openpyxl import load_workbook
+from openpyxl import Workbook, load_workbook
 from app.database import get_db
 from app.models import (
     Operation,
@@ -285,59 +289,145 @@ def create_wagon(
     return {"id": w.id, "wagon_number": w.wagon_number, "expected_bags": w.expected_bags, "balance_bags": w.balance_bags, "version": w.version}
 
 
+WAGON_HEADERS = ("wagon_number", "wagon_type", "expected_bags", "expected_weight_mt", "remarks")
+WAGON_UPLOAD_LIMIT = 1024 * 1024
+WAGON_ROW_LIMIT = 500
+XLSX_MEDIA = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
+
+def _check_wagon_import_access(user: User, op: Operation):
+    allowed = get_allowed_depot_ids(user)
+    if allowed is not None and (op.depot_id not in allowed
+        or op.operation_kind.lower() not in (user.module_permissions or [])):
+        raise HTTPException(403, "Wagon import requires permission for this operation and assigned depot.")
+
+
+@router.get("/{operation_id}/wagons/import-template")
+def wagon_template(operation_id: int, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    op = db.get(Operation, operation_id)
+    if not op:
+        raise HTTPException(404, "Operation not found.")
+    _check_wagon_import_access(current_user, op)
+    book = Workbook()
+    sheet = book.active
+    sheet.title = "Wagons"
+    sheet.append(WAGON_HEADERS)
+    sheet.column_dimensions["A"].number_format = "@"
+    for column, size in zip("ABCDE", (27, 18, 20, 23, 40)):
+        sheet.column_dimensions[column].width = size
+    sheet.freeze_panes = "A2"
+    output = io.BytesIO()
+    book.save(output)
+    book.close()
+    return Response(output.getvalue(), media_type=XLSX_MEDIA, headers={
+        "Content-Disposition": 'attachment; filename="fci-wagon-import.xlsx"'
+    })
+
+
+def _wagon_values(cells):
+    if any(cell.data_type in {"f", "e"} for cell in cells):
+        raise ValueError("Formulas and Excel errors are not allowed.")
+    number, kind, bags, weight, remarks = [cell.value for cell in cells]
+    if isinstance(number, int) and not isinstance(number, bool) and len(str(number)) <= 15:
+        number = str(number)
+    if not isinstance(number, str) or not re.fullmatch(r"[A-Z0-9][A-Z0-9 ./-]{0,39}", number.strip().upper()):
+        raise ValueError("Invalid wagon number. Store long numbers or leading zeros as Excel text.")
+    number = number.strip().upper()
+    kind = str(kind).strip().upper() if kind is not None else ""
+    remarks = str(remarks).strip() if remarks is not None else ""
+    if len(kind) > 40 or len(remarks) > 500:
+        raise ValueError("Wagon type or remarks are too long.")
+    try:
+        bags = Decimal(str(bags)) if bags not in (None, "") else Decimal(0)
+        weight = Decimal(str(weight)) if weight not in (None, "") else Decimal(0)
+        if (not bags.is_finite() or not weight.is_finite() or not 0 <= bags <= Decimal("2147483647")
+            or not 0 <= weight <= Decimal("9999999999.9999")
+            or bags != bags.quantize(Decimal(1)) or weight != weight.quantize(Decimal("0.0001"))):
+            raise ValueError
+    except (InvalidOperation, ValueError):
+        raise ValueError("Expected bags must be non-negative whole numbers; expected MT allows four decimal places.")
+    return dict(wagon_number=number, wagon_type=kind or "BCN", expected_bags=int(bags),
+                expected_weight_mt=weight, balance_bags=int(bags), remarks=remarks or None)
+
+
 @router.post("/{operation_id}/wagons/import-excel")
 async def import_wagons_excel(
-    operation_id: int,
-    file: UploadFile = File(...),
-    current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_db),
+    operation_id: int, request: Request, file: UploadFile = File(...), preview: bool = Form(False),
+    current_user: User = Depends(get_current_user), db: Session = Depends(get_db),
 ):
-    op = db.query(Operation).filter(Operation.id == operation_id).first()
+    op = db.query(Operation).filter(Operation.id == operation_id).with_for_update().first()
     if not op:
-        raise HTTPException(status_code=404, detail="Operation not found.")
-    enforce_depot_access(current_user, op.depot_id)
+        raise HTTPException(404, "Operation not found.")
+    _check_wagon_import_access(current_user, op)
     if op.is_locked:
-        raise HTTPException(status_code=403, detail="Operation is locked.")
-
-    content = await file.read()
+        raise HTTPException(403, "Operation is locked.")
+    if len(op.rakes) > 1:
+        raise HTTPException(400, "This operation has multiple rakes. Import requires a single rake.")
+    content = await file.read(WAGON_UPLOAD_LIMIT + 1)
+    if not (file.filename or "").lower().endswith(".xlsx") or len(content) > WAGON_UPLOAD_LIMIT:
+        raise HTTPException(400, "Upload a .xlsx file no larger than 1 MB.")
+    existing = {number.strip().upper() for (number,) in db.query(RailwayWagon.wagon_number)
+                .filter(RailwayWagon.operation_id == operation_id)}
+    accepted, report, skipped = [], [], []
+    book = None
     try:
-        wb = load_workbook(io.BytesIO(content), data_only=True)
+        with ZipFile(io.BytesIO(content)) as archive:
+            members = archive.infolist()
+            if len(members) > 100 or sum(m.file_size for m in members) > 12 * 1024 * 1024:
+                raise ValueError
+        book = load_workbook(io.BytesIO(content), read_only=True, data_only=False, keep_links=False)
+        sheet = book.active
+        if sheet is None or (sheet.max_column or 0) > 5 or (sheet.max_row or 0) > WAGON_ROW_LIMIT + 1:
+            raise HTTPException(400, "Use the five-column template and include no more than 500 data rows.")
+        rows = sheet.iter_rows(max_col=5, max_row=WAGON_ROW_LIMIT + 2)
+        header = tuple(re.sub(r"[^a-z0-9]+", "_", str(c.value or "").lower()).strip("_") for c in next(rows, ()))
+        if header != WAGON_HEADERS:
+            raise HTTPException(400, "The column headers must match the wagon template.")
+        for row_number, cells in enumerate(rows, start=2):
+            if not any(c.value is not None and str(c.value).strip() for c in cells):
+                continue
+            if row_number > WAGON_ROW_LIMIT + 1:
+                raise HTTPException(400, "Include no more than 500 data rows.")
+            try:
+                values = _wagon_values(cells)
+            except ValueError as error:
+                report.append(dict(row=row_number, status="invalid", detail=str(error)))
+                continue
+            number = values["wagon_number"]
+            if number in existing:
+                message = "Duplicate wagon; existing records are unchanged."
+                skipped.append(f"Row {row_number}: {message}")
+                report.append(dict(row=row_number, status="duplicate", wagon_number=number, detail=message))
+                continue
+            existing.add(number)
+            accepted.append(values)
+            report.append(dict(row=row_number, status="ready", wagon_number=number))
+    except HTTPException:
+        raise
     except Exception:
-        raise HTTPException(status_code=400, detail="Invalid Excel (.xlsx) file.")
-    ws = wb.active
-    imported, skipped = 0, []
-    seen_wagons = set()
-    for idx, row in enumerate(ws.iter_rows(min_row=2, values_only=True), start=2):
-        if not row or not row[0]:
-            continue
-        wno = str(row[0]).strip().upper()
-        wtype = str(row[1]).strip() if len(row) > 1 and row[1] else "BCN"
-        exp_bags = int(row[2] or 0) if len(row) > 2 else 0
-        exp_wt = Decimal(str(row[3] or 0)) if len(row) > 3 else Decimal("0.0000")
-        rem = str(row[4]) if len(row) > 4 and row[4] else None
-        if exp_bags < 0:
-            skipped.append(f"Row {idx}: negative bags")
-            continue
-        if wno in seen_wagons or db.query(RailwayWagon).filter(RailwayWagon.operation_id == op.id, RailwayWagon.wagon_number == wno).first():
-            skipped.append(f"Row {idx}: duplicate wagon {wno}")
-            continue
-        seen_wagons.add(wno)
-        db.add(
-            RailwayWagon(
-                operation_id=op.id,
-                rake_id=op.rakes[0].id if op.rakes else None,
-                wagon_number=wno,
-                wagon_type=wtype,
-                commodity_id=op.commodity_id,
-                expected_bags=exp_bags,
-                expected_weight_mt=exp_wt,
-                balance_bags=exp_bags,
-                remarks=rem,
-            )
-        )
-        imported += 1
-    db.commit()
-    return {"imported": imported, "skipped": skipped}
+        raise HTTPException(400, "Invalid Excel workbook. Use the wagon template.")
+    finally:
+        if book:
+            book.close()
+    invalid = sum(row["status"] == "invalid" for row in report)
+    if not preview:
+        if invalid or not accepted:
+            raise HTTPException(400, "No wagons imported. Preview the workbook and correct invalid rows before importing.")
+        try:
+            for values in accepted:
+                wagon = RailwayWagon(**values, operation_id=op.id, commodity_id=op.commodity_id,
+                                     rake_id=op.rakes[0].id if op.rakes else None)
+                db.add(wagon)
+                db.flush()
+                write_audit_log(db, user=current_user, action="WAGON_EXCEL_IMPORTED", entity_type="WAGON", entity_id=wagon.id,
+                                updated_value={"wagon_number": wagon.wagon_number, "operation_id": op.id},
+                                ip_address=get_client_ip(request))
+            db.commit()
+        except IntegrityError:
+            db.rollback()
+            raise HTTPException(409, "The wagon list changed. Preview the workbook again.")
+    return {"imported": 0 if preview else len(accepted), "skipped": skipped,
+            "ready": len(accepted), "invalid": invalid, "rows": report}
 
 
 @router.patch("/wagons/{wagon_id}")
