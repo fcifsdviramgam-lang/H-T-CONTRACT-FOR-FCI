@@ -1,11 +1,18 @@
-from decimal import Decimal
-from fastapi import APIRouter, Depends, HTTPException, Request
+import io
+import re
+from decimal import Decimal, InvalidOperation
+from zipfile import BadZipFile, ZipFile
+
+from openpyxl import Workbook, load_workbook
+from sqlalchemy.exc import IntegrityError
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
+from fastapi.responses import Response
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 from app.database import get_db
-from app.models import Truck, TruckTrip, RailwayWagon, Operation, User
+from app.models import Contractor, Truck, TruckTrip, RailwayWagon, Operation, User
 from app.schemas import TruckCreate, TruckTripCreate, TruckTripUpdate
-from app.security import get_current_user, enforce_depot_access, get_client_ip
+from app.security import get_current_user, enforce_depot_access, get_client_ip, require_admin
 from app.services.audit import write_audit_log
 from app.services.reconciliation import reconcile_wagon
 
@@ -67,6 +74,137 @@ def create_truck(payload: TruckCreate, request: Request, current_user: User = De
     write_audit_log(db, user=current_user, action="TRUCK_REGISTERED", entity_type="TRUCK", entity_id=t.id, updated_value={"registration_number": reg}, ip_address=get_client_ip(request))
     db.commit()
     return {"id": t.id, "registration_number": t.registration_number, "status": t.status}
+
+
+TRUCK_COLUMNS = ("registration_number", "truck_type", "capacity_mt", "capacity_bags", "document_validity_notes")
+MAX_TRUCK_UPLOAD = 1024 * 1024
+MAX_TRUCK_ROWS = 500
+XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
+
+@router.get("/import-template")
+def truck_import_template(_admin: User = Depends(require_admin)):
+    book = Workbook()
+    sheet = book.active
+    sheet.title = "Trucks"
+    sheet.append(TRUCK_COLUMNS)
+    for name, width in zip("ABCDE", (24, 22, 18, 18, 44)):
+        sheet.column_dimensions[name].width = width
+    sheet.freeze_panes = "A2"
+    output = io.BytesIO()
+    book.save(output)
+    book.close()
+    return Response(output.getvalue(), media_type=XLSX,
+                    headers={"Content-Disposition": 'attachment; filename="fci-truck-import.xlsx"'})
+
+
+def _truck_sheet_rows(content: bytes):
+    try:
+        with ZipFile(io.BytesIO(content)) as compressed:
+            members = compressed.infolist()
+            if len(members) > 100 or sum(m.file_size for m in members) > 12 * 1024 * 1024:
+                raise ValueError("Oversized Excel package")
+        book = load_workbook(io.BytesIO(content), read_only=True, data_only=False, keep_links=False)
+    except (BadZipFile, ValueError, OSError, KeyError):
+        raise HTTPException(400, "Upload a valid .xlsx file using the truck template.")
+    try:
+        sheet = book.active
+        if sheet is None or (sheet.max_column or 0) > len(TRUCK_COLUMNS) or (sheet.max_row or 0) > MAX_TRUCK_ROWS + 1:
+            raise HTTPException(400, "Use the template and include no more than 500 data rows.")
+        rows = sheet.iter_rows(max_col=len(TRUCK_COLUMNS), max_row=MAX_TRUCK_ROWS + 2)
+        header = tuple(str(c.value or "").strip().lower() for c in next(rows, ()))
+        if header != TRUCK_COLUMNS:
+            raise HTTPException(400, "The column headers must match the truck template.")
+        for row_no, cells in enumerate(rows, start=2):
+            if not any(c.value is not None and str(c.value).strip() for c in cells):
+                continue
+            if row_no > MAX_TRUCK_ROWS + 1:
+                raise HTTPException(400, "Include no more than 500 data rows.")
+            yield row_no, cells
+    finally:
+        book.close()
+
+
+def _truck_row_values(cells):
+    if any(c.data_type in {"f", "e"} for c in cells):
+        raise ValueError("Formulas and Excel errors are not allowed.")
+    reg, kind, raw_mt, raw_bags, notes = (c.value for c in cells)
+    if not isinstance(reg, str):
+        raise ValueError("Enter registration_number as text.")
+    reg = re.sub(r"[ -]+", "", reg.upper().strip())
+    if not re.fullmatch(r"[A-Z0-9]{4,30}", reg):
+        raise ValueError("Registration needs 4–30 letters or digits.")
+    kind = str(kind).strip() if kind is not None else ""
+    notes = str(notes).strip() if notes is not None else ""
+    if len(kind) > 50 or len(notes) > 500:
+        raise ValueError("Truck type or document notes are too long.")
+
+    def quantity(raw, whole):
+        if raw is None or raw == "":
+            return None
+        try:
+            value = Decimal(str(raw))
+            if not value.is_finite() or not 0 < value <= (Decimal("2147483647") if whole else Decimal("9999999.999")):
+                raise ValueError
+            if value != value.quantize(Decimal("1" if whole else "0.001")):
+                raise ValueError
+            return int(value) if whole else value
+        except (InvalidOperation, ValueError):
+            raise ValueError("Capacity must be positive: whole bags or MT to three decimal places.")
+
+    return dict(registration_number=reg, truck_type=kind or None, capacity_mt=quantity(raw_mt, False),
+                capacity_bags=quantity(raw_bags, True), document_validity_notes=notes or None)
+
+
+@router.post("/import-excel")
+async def import_truck_excel(
+    request: Request, file: UploadFile = File(...), contractor_id: int = Form(...),
+    preview: bool = Form(True), admin: User = Depends(require_admin), db: Session = Depends(get_db),
+):
+    if not db.query(Contractor.id).filter(Contractor.id == contractor_id, Contractor.is_active.is_(True)).first():
+        raise HTTPException(400, "Choose an active contractor.")
+    content = await file.read(MAX_TRUCK_UPLOAD + 1)
+    if not (file.filename or "").lower().endswith(".xlsx") or len(content) > MAX_TRUCK_UPLOAD:
+        raise HTTPException(400, "Upload a .xlsx file no larger than 1 MB.")
+    accepted, report, seen = [], [], set()
+    existing = {re.sub(r"[ -]+", "", row[0].upper()) for row in db.query(Truck.registration_number)}
+    try:
+        for row, cells in _truck_sheet_rows(content):
+            try:
+                values = _truck_row_values(cells)
+                registration = values["registration_number"]
+                if registration in seen or registration in existing:
+                    report.append({"row": row, "status": "duplicate", "registration_number": registration,
+                                   "detail": "Already registered or repeated in this file; no existing truck changed."})
+                    continue
+                seen.add(registration)
+                report.append({"row": row, "status": "ready", "registration_number": registration})
+                accepted.append(values)
+            except ValueError as exc:
+                report.append({"row": row, "status": "invalid", "detail": str(exc)})
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(400, "Unable to read this workbook. Start with the truck template.")
+    invalid = sum(row["status"] == "invalid" for row in report)
+    imported = 0
+    if not preview:
+        if invalid or not accepted:
+            raise HTTPException(400, "No trucks imported. Preview the workbook and resolve any invalid rows.")
+        try:
+            for values in accepted:
+                truck = Truck(**values, contractor_id=contractor_id)
+                db.add(truck)
+                db.flush()
+                write_audit_log(db, user=admin, action="TRUCK_IMPORTED", entity_type="TRUCK", entity_id=truck.id,
+                                updated_value={"registration_number": truck.registration_number, "contractor_id": contractor_id},
+                                ip_address=get_client_ip(request))
+            db.commit()
+        except IntegrityError:
+            db.rollback()
+            raise HTTPException(409, "The truck register changed during the import. Preview the workbook again.")
+        imported = len(accepted)
+    return {"imported": imported, "ready": len(accepted), "invalid": invalid, "rows": report}
 
 
 @router.get("/trips")
