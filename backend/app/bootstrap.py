@@ -1,3 +1,5 @@
+import os
+import hashlib
 from sqlalchemy.orm import Session
 from app.config import get_settings
 from app.models import Role, Permission, User, HandlingActivityType, AppSetting
@@ -97,4 +99,21 @@ def bootstrap_system(db: Session) -> None:
                     module_permissions=[p[0] for p in DEFAULT_PERMISSIONS],
                 )
             )
+    # Owner-controlled, one-time recovery via private Render environment.
+    recovery = os.getenv("ADMIN_RECOVERY_PASSWORD", "")
+    if recovery:
+        if len(recovery) < 16 or len(recovery.encode("utf-8")) > 72:
+            raise ValueError("ADMIN_RECOVERY_PASSWORD must be 16–72 UTF-8 bytes")
+        target = db.query(User).filter(User.username == settings.DEFAULT_ADMIN_USERNAME).first()
+        if target and admin_role and target.role_id == admin_role.id and target.status == "ACTIVE":
+            marker_key = "admin_recovery_consumed"
+            marker = db.query(AppSetting).filter(AppSetting.key == marker_key).first()
+            digest = hashlib.sha256(recovery.encode("utf-8")).hexdigest()
+            if not marker or marker.value != digest:
+                target.password_hash = hash_password(recovery)
+                target.must_change_password = True
+                if marker:
+                    marker.value = digest
+                else:
+                    db.add(AppSetting(key=marker_key, value=digest, description="Consumed administrator recovery credential fingerprint"))
     db.commit()
