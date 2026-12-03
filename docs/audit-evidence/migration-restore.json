@@ -1,0 +1,27 @@
+{
+  "scope": "Synthetic local PostgreSQL 16 only; not production backup verification",
+  "baseline": "6e8f333",
+  "migrations": [
+    "0002_link_physical_sources",
+    "0003_financial_uniqueness"
+  ],
+  "tables_compared": 37,
+  "rows_compared": 121942,
+  "dump_ms": 393.44,
+  "backup_bytes": 1514573,
+  "restore_checks": [
+    {
+      "all_table_hashes_match": true,
+      "restore_ms": 3531.03
+    },
+    {
+      "all_table_hashes_match": true,
+      "restore_ms": 3554.77
+    }
+  ],
+  "historical_row_hashes_preserved": true,
+  "legacy_provenance_left_null": true,
+  "financial_unique_indexes_verified": true,
+  "production_backup_verified": false,
+  "production_migrations_applied": false
+}

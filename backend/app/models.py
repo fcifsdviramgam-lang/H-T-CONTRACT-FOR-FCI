@@ -210,7 +210,7 @@ class ContractRate(Base):
     schedule_item_number = Column(String(50), nullable=False)
     description = Column(Text, nullable=False)
     unit_of_measurement = Column(String(40), nullable=False)
-    # Supported units: PER_BAG, PER_100_BAGS, PER_1000_BAGS, PER_QUINTAL, PER_MT, PER_TRUCK, PER_TRIP, PER_MT_KM, PER_WAGON, CUSTOM
+    # Supported units: PER_BAG, PER_100_BAGS, PER_1000_BAGS, PER_QUINTAL, PER_MT, PER_10_MT, PER_TRUCK, PER_TRIP, PER_MT_KM, PER_WAGON, CUSTOM
     rate_mode = Column(String(20), nullable=False, default="FIXED")  # FIXED, SOR_PERCENT
     base_rate = Column(Numeric(14, 4), nullable=False)
     sor_percent_adjustment = Column(Numeric(8, 4), default=Decimal("0.0000"), nullable=False)
@@ -534,6 +534,7 @@ class PhysicalMovement(Base):
     __tablename__ = "physical_movements"
 
     id = Column(Integer, primary_key=True, index=True)
+    source_handling_transaction_id = Column(Integer, ForeignKey("handling_transactions.id", ondelete="RESTRICT"), nullable=True, unique=True, index=True)
     operation_id = Column(Integer, ForeignKey("operations.id", ondelete="CASCADE"), nullable=False, index=True)
     movement_kind = Column(String(20), nullable=False)  # RECEIPT, ISSUE
     movement_date = Column(Date, nullable=False, index=True)
@@ -868,3 +869,5 @@ class AppSetting(Base):
 Index("ix_ht_op_activity", HandlingTransaction.operation_id, HandlingTransaction.activity_type_id)
 Index("ix_wtl_txn_active", WorkslipTransactionLink.handling_transaction_id, WorkslipTransactionLink.is_active)
 Index("ix_bwl_ws_active", BillWorkslipLink.workslip_id, BillWorkslipLink.is_active)
+Index("uq_active_bill_workslip", BillWorkslipLink.workslip_id, unique=True, postgresql_where=BillWorkslipLink.is_active.is_(True), sqlite_where=BillWorkslipLink.is_active.is_(True))
+Index("uq_bill_payment_reference", Payment.bill_id, Payment.payment_reference, unique=True)

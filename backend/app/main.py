@@ -5,6 +5,8 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
+from sqlalchemy.exc import IntegrityError, DataError
+from sqlalchemy.orm.exc import StaleDataError
 from app.config import get_settings
 from app.database import Base, engine, SessionLocal
 from app.bootstrap import bootstrap_system
@@ -45,11 +47,26 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
+
+@app.exception_handler(IntegrityError)
+async def integrity_conflict(_request: Request, _exc: IntegrityError):
+    return JSONResponse(status_code=409, content={"detail": "Record conflicts with existing data or an invalid reference. Refresh and retry."})
+
+
+@app.exception_handler(StaleDataError)
+async def stale_update(_request: Request, _exc: StaleDataError):
+    return JSONResponse(status_code=409, content={"detail": "Concurrent update conflict. Refresh before retrying."})
+
+
+@app.exception_handler(DataError)
+async def unsupported_value(_request: Request, _exc: DataError):
+    return JSONResponse(status_code=422, content={"detail": "A value exceeds the supported database range or format. Correct the entry and retry."})
+
 origins = [o.strip() for o in settings.CORS_ORIGINS.split(",") if o.strip()]
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=origins if origins else ["*"],
-    allow_credentials=True,
+    allow_origins=origins,
+    allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -98,7 +115,9 @@ if FRONTEND_DIST.exists() and (FRONTEND_DIST / "index.html").exists():
     def serve_spa(full_path: str):
         if full_path.startswith("api/"):
             return JSONResponse(status_code=404, content={"detail": "API endpoint not found"})
-        candidate = FRONTEND_DIST / full_path
+        candidate = (FRONTEND_DIST / full_path).resolve()
+        if not candidate.is_relative_to(FRONTEND_DIST.resolve()):
+            return JSONResponse(status_code=404, content={"detail": "Not found"})
         if full_path and candidate.exists() and candidate.is_file():
             return FileResponse(str(candidate))
         return FileResponse(str(FRONTEND_DIST / "index.html"))

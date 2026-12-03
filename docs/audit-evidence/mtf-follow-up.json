@@ -1,0 +1,42 @@
+{
+  "scope": "Gandhidham MTF follow-up; local synthetic QA only",
+  "governing_mtf_confirmed_by_user": true,
+  "source": {
+    "filename": "MTF 240425_261203_152440.pdf",
+    "pages": 84,
+    "sha256": "a3c8b443a9fbb6f48221ea06bf5349d64b2c0407173356bfbbdaa5aaf027c050",
+    "tender": "RO GJ-26.0037.0/13/2025-Cont-RO GJ",
+    "date": "2025-04-24"
+  },
+  "code_commit": "00cb9f2ac5823307aa5ae55d6022b3c4927c0fe1",
+  "backend": {
+    "sqlite": {
+      "collected": 75,
+      "passed": 74,
+      "failed": 0,
+      "skipped": 1,
+      "statement_coverage_percent": 89.83
+    },
+    "postgres": {
+      "collected": 75,
+      "passed": 75,
+      "failed": 0,
+      "skipped": 0,
+      "statement_coverage_percent": 89.86
+    }
+  },
+  "new_reference_cases": 6,
+  "new_checks_failing_before_fix": 3,
+  "frontend": {
+    "tests_passed": 14,
+    "production_build": "passed",
+    "per_10_mt_selector_browser_smoke": "passed; selected only, no rate created"
+  },
+  "schema_migrations_added": false,
+  "production_mutations": false,
+  "live_rate_configuration_changed": false,
+  "awarded_percentage_supplied": false,
+  "production_backup_verified": false,
+  "container_rebuilt_this_follow_up": false,
+  "release_status": "held: award/order/dates, remaining MTF financial mapping and verified production backup/restore"
+}

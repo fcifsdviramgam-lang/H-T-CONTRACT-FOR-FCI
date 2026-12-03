@@ -1,3 +1,4 @@
+import { SafeForm } from "../components/SafeForm";
 import React, { useState } from "react";
 import { ShieldCheck, Lock } from "lucide-react";
 import { apiFetch, setToken } from "../services/api";
@@ -23,7 +24,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLoginSuccess }) => {
         body: JSON.stringify({ username, password }),
       });
       setToken(res.access_token);
-      onLoginSuccess(res.user);
+      await onLoginSuccess(res.user);
     } catch (err: any) {
       setError(err.message || "Sign in failed.");
     } finally {
@@ -48,7 +49,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLoginSuccess }) => {
           <div className="mb-4 p-3 rounded-lg bg-red-50 border border-red-200 text-sm text-red-700">{error}</div>
         )}
 
-        <form onSubmit={handleSubmit} className="space-y-4">
+        <SafeForm onSubmit={handleSubmit} className="space-y-4">
           <div>
             <label className="block text-sm font-medium text-slate-700 mb-1">Username</label>
             <input
@@ -81,7 +82,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLoginSuccess }) => {
             <Lock className="w-4 h-4" />
             {loading ? "Signing in..." : "Sign In"}
           </button>
-        </form>
+        </SafeForm>
 
         <p className="mt-6 text-xs text-slate-500 text-center">
           Authorized FCI Administrators &amp; Depot/Railhead Field Operators only. All logins are recorded in the Audit Trail.

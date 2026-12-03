@@ -261,6 +261,9 @@ def test_case_4_railway_issue_multiple_trucks_one_wagon(client, seeded_env):
     )
     assert alloc.status_code == 201
     assert alloc.json()["count"] == 3  # 1 wagon x 3 trucks maintained individually
+    allocations = client.get(f"/api/v1/operations/{op['id']}/live-monitor", headers=fh).json()
+    assert sum(row["actual_bags"] for row in allocations) == 1000
+    assert sorted(row["actual_bags"] for row in allocations) == [250, 350, 400]
 
     recon = client.get(f"/api/v1/operations/wagons/{w['id']}/reconcile", headers=fh).json()
     assert recon["actual_physical_bags"] == 1000
@@ -412,7 +415,7 @@ def test_case_7_correction_of_approved_entry(client, seeded_env):
     corr = client.post(
         f"/api/v1/operations/transactions/{txn['id']}/authorize-correction",
         headers=ah,
-        json={"actual_bags": 480, "reason": "Recount confirmed 20 torn bags excluded from sound tally"},
+        json={"actual_bags": 480, "expected_version": 2, "reason": "Recount confirmed 20 torn bags excluded from sound tally"},
     )
     assert corr.status_code == 200, corr.text
     assert corr.json()["previous_snapshot"]["actual_bags"] == 500

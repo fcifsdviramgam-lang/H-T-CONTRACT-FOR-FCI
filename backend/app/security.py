@@ -1,5 +1,7 @@
 import time
-from collections import defaultdict, deque
+import hashlib
+import hmac
+from collections import OrderedDict, deque
 from datetime import datetime, timedelta
 from typing import Optional, List
 import bcrypt
@@ -14,7 +16,8 @@ from app.models import User
 bearer_scheme = HTTPBearer(auto_error=False)
 
 # In-memory sliding window rate limiter keyed by (ip, username)
-_login_attempts: dict[str, deque] = defaultdict(deque)
+_login_attempts: dict[str, deque] = OrderedDict()
+_MAX_LOGIN_IDENTITIES = 10000
 
 
 def hash_password(plain_password: str) -> str:
@@ -31,9 +34,9 @@ def verify_password(plain_password: str, hashed_password: str) -> bool:
 
 def check_login_rate_limit(key: str) -> None:
     settings = get_settings()
-    now = time.time()
+    now = time.monotonic()
     window = settings.LOGIN_RATE_LIMIT_WINDOW_SECONDS
-    dq = _login_attempts[key]
+    dq = _login_attempts.get(key, deque())
     while dq and now - dq[0] > window:
         dq.popleft()
     if len(dq) >= settings.LOGIN_RATE_LIMIT_MAX_ATTEMPTS:
@@ -44,7 +47,14 @@ def check_login_rate_limit(key: str) -> None:
 
 
 def record_failed_login(key: str) -> None:
-    _login_attempts[key].append(time.time())
+    if key not in _login_attempts:
+        if len(_login_attempts) >= _MAX_LOGIN_IDENTITIES:
+            _login_attempts.pop(next(iter(_login_attempts)))
+        _login_attempts[key] = deque()
+    dq = _login_attempts[key]
+    dq.append(time.monotonic())
+    while len(dq) > get_settings().LOGIN_RATE_LIMIT_MAX_ATTEMPTS:
+        dq.popleft()
 
 
 def clear_login_attempts(key: str) -> None:
@@ -60,11 +70,13 @@ def create_access_token(user: User) -> str:
         "role": user.role.code if user.role else "FIELD_USER",
         "exp": expire,
         "iat": datetime.utcnow(),
+        "pwd": hmac.new(settings.SECRET_KEY.encode(), user.password_hash.encode(), hashlib.sha256).hexdigest(),
     }
     return jwt.encode(payload, settings.SECRET_KEY, algorithm=settings.JWT_ALGORITHM)
 
 
 def get_current_user(
+    request: Request,
     credentials: Optional[HTTPAuthorizationCredentials] = Depends(bearer_scheme),
     db: Session = Depends(get_db),
 ) -> User:
@@ -94,6 +106,11 @@ def get_current_user(
             status_code=status.HTTP_403_FORBIDDEN,
             detail=f"Account is {user.status.lower()}. Contact Administrator.",
         )
+    expected = hmac.new(settings.SECRET_KEY.encode(), user.password_hash.encode(), hashlib.sha256).hexdigest()
+    if not hmac.compare_digest(str(payload.get("pwd", "")), expected):
+        raise HTTPException(status_code=401, detail="Password changed. Please sign in again.")
+    if user.must_change_password and request.url.path not in ("/api/v1/auth/me", "/api/v1/auth/change-password"):
+        raise HTTPException(status_code=403, detail="Change your temporary password before using operational modules.")
     return user
 
 
@@ -108,30 +125,45 @@ def require_admin(current_user: User = Depends(get_current_user)) -> User:
 
 def require_module_permission(module_code: str):
     def _dep(current_user: User = Depends(get_current_user)) -> User:
-        if current_user.role and current_user.role.code == "ADMIN":
-            return current_user
-        perms: List[str] = current_user.module_permissions or []
-        if module_code not in perms:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail=f"You do not have permission for module '{module_code}'.",
-            )
+        enforce_module_access(current_user, module_code)
         return current_user
 
     return _dep
+
+
+def enforce_module_access(user: User, module_code: str) -> None:
+    if user.role and user.role.code == "ADMIN":
+        return
+    if module_code not in (user.module_permissions or []):
+        raise HTTPException(status_code=403, detail=f"You do not have permission for module '{module_code}'.")
+
+
+def require_any_module_permission(*module_codes):
+    def dependency(user: User = Depends(get_current_user)):
+        if user.role and user.role.code == "ADMIN":
+            return user
+        if not set(module_codes).intersection(user.module_permissions or []):
+            raise HTTPException(status_code=403, detail="Operational lookup permission is required.")
+        return user
+    return dependency
+
+
+def enforce_operation_access(user: User, operation) -> None:
+    enforce_depot_access(user, operation.depot_id)
+    enforce_module_access(user, operation.operation_kind.lower())
 
 
 def get_allowed_depot_ids(user: User) -> Optional[List[int]]:
     """Returns None for Admin (unrestricted), or list of assigned depot IDs for Field User."""
     if user.role and user.role.code == "ADMIN":
         return None
-    depot_ids = [loc.depot_id for loc in (user.locations or []) if loc.depot_id is not None]
-    return depot_ids
+    depot_ids = {loc.depot_id or (loc.railway_siding.depot_id if loc.railway_siding else None) for loc in (user.locations or [])}
+    return sorted(d for d in depot_ids if d is not None)
 
 
 def enforce_depot_access(user: User, depot_id: int) -> None:
     allowed = get_allowed_depot_ids(user)
-    if allowed is not None and len(allowed) > 0 and depot_id not in allowed:
+    if allowed is not None and depot_id not in allowed:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Access denied: you are not assigned to this depot/location.",
@@ -139,7 +171,6 @@ def enforce_depot_access(user: User, depot_id: int) -> None:
 
 
 def get_client_ip(request: Request) -> str:
-    forwarded = request.headers.get("X-Forwarded-For")
-    if forwarded:
-        return forwarded.split(",")[0].strip()
+    # Proxy headers are interpreted by the server's configured trusted proxy layer.
+    # Do not let a caller choose its rate-limit identity with an arbitrary header.
     return request.client.host if request.client else "unknown"

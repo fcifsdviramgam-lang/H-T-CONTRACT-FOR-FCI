@@ -1,8 +1,8 @@
 from datetime import date
 from decimal import Decimal
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import Response
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 from app.database import get_db
 from app.models import (
     Operation,
@@ -23,7 +23,7 @@ router = APIRouter(prefix="/api/v1/reports", tags=["Reports & MIS"])
 def _build_report_data(db: Session, report_type: str, date_from: date | None, date_to: date | None, search: str | None):
     if report_type in ("daily_receipt", "daily_issue"):
         kind = "RECEIPT" if report_type == "daily_receipt" else "ISSUE"
-        q = db.query(Operation).filter(Operation.operation_kind == kind)
+        q = db.query(Operation).options(joinedload(Operation.depot), joinedload(Operation.contractor), joinedload(Operation.commodity)).filter(Operation.operation_kind == kind, Operation.status != "CANCELLED")
         if date_from:
             q = q.filter(Operation.operation_date >= date_from)
         if date_to:
@@ -48,7 +48,11 @@ def _build_report_data(db: Session, report_type: str, date_from: date | None, da
         return f"Daily {kind.title()} Report", headers, rows, totals
 
     if report_type in ("wagon_handling", "pending_wagons", "quantity_discrepancy"):
-        q = db.query(RailwayWagon)
+        q = db.query(RailwayWagon).join(Operation, Operation.id == RailwayWagon.operation_id).filter(Operation.status != "CANCELLED", RailwayWagon.status != "CANCELLED")
+        if date_from:
+            q = q.filter(Operation.operation_date >= date_from)
+        if date_to:
+            q = q.filter(Operation.operation_date <= date_to)
         if report_type == "pending_wagons":
             q = q.filter(RailwayWagon.status.notin_(["UNLOADING_COMPLETED", "LOADING_COMPLETED", "VERIFIED"]))
         elif report_type == "quantity_discrepancy":
@@ -60,7 +64,7 @@ def _build_report_data(db: Session, report_type: str, date_from: date | None, da
         return report_type.replace("_", " ").title(), headers, rows, totals
 
     if report_type in ("truck_movement", "pending_truck_trips"):
-        q = db.query(TruckTrip)
+        q = db.query(TruckTrip).options(joinedload(TruckTrip.truck)).join(Operation, Operation.id == TruckTrip.operation_id).filter(TruckTrip.status != "CANCELLED", Operation.status != "CANCELLED")
         if report_type == "pending_truck_trips":
             q = q.filter(TruckTrip.status != "TRIP_COMPLETED")
         if date_from:
@@ -74,7 +78,7 @@ def _build_report_data(db: Session, report_type: str, date_from: date | None, da
         return report_type.replace("_", " ").title(), headers, rows, totals
 
     if report_type == "activity_handling":
-        q = db.query(HandlingTransaction).filter(HandlingTransaction.approval_status != "CANCELLED")
+        q = db.query(HandlingTransaction).options(joinedload(HandlingTransaction.activity_type), joinedload(HandlingTransaction.wagon), joinedload(HandlingTransaction.truck), joinedload(HandlingTransaction.gang)).join(Operation, Operation.id == HandlingTransaction.operation_id).filter(HandlingTransaction.approval_status != "CANCELLED", Operation.status != "CANCELLED")
         if date_from:
             q = q.filter(HandlingTransaction.transaction_date >= date_from)
         if date_to:
@@ -111,7 +115,11 @@ def _build_report_data(db: Session, report_type: str, date_from: date | None, da
         return "Daily Labour Attendance Report", headers, rows, None
 
     if report_type in ("workslip_register", "unbilled_workslips", "approved_workslips"):
-        q = db.query(Workslip)
+        q = db.query(Workslip).options(joinedload(Workslip.contract), joinedload(Workslip.contractor)).filter(Workslip.status != "CANCELLED")
+        if date_from:
+            q = q.filter(Workslip.workslip_date >= date_from)
+        if date_to:
+            q = q.filter(Workslip.workslip_date <= date_to)
         if report_type == "unbilled_workslips":
             q = q.filter(Workslip.status == "APPROVED")
         elif report_type == "approved_workslips":
@@ -123,7 +131,12 @@ def _build_report_data(db: Session, report_type: str, date_from: date | None, da
         return report_type.replace("_", " ").title(), headers, rows, totals
 
     if report_type in ("bill_register", "payment_status"):
-        bills = db.query(Bill).order_by(Bill.bill_date.desc()).all()
+        q = db.query(Bill).options(joinedload(Bill.contract), joinedload(Bill.contractor)).filter(Bill.status != "CANCELLED")
+        if date_from:
+            q = q.filter(Bill.bill_date >= date_from)
+        if date_to:
+            q = q.filter(Bill.bill_date <= date_to)
+        bills = q.order_by(Bill.bill_date.desc()).all()
         headers = ["Bill No", "Date", "Contractor", "Contract", "Gross (INR)", "GST", "TDS", "Net Payable", "Paid", "Status"]
         rows = [[b.bill_number, b.bill_date.isoformat(), b.contractor.name if b.contractor else "-", b.contract.contract_number if b.contract else "-", str(b.gross_amount), str(b.gst_amount), str(b.tds_amount), str(b.net_payable_amount), str(b.paid_amount), b.status] for b in bills]
         totals = ["TOTAL", "", "", "", str(sum((Decimal(str(b.gross_amount)) for b in bills), Decimal("0"))), "", "", str(sum((Decimal(str(b.net_payable_amount)) for b in bills), Decimal("0"))), str(sum((Decimal(str(b.paid_amount)) for b in bills), Decimal("0"))), ""]
@@ -132,21 +145,37 @@ def _build_report_data(db: Session, report_type: str, date_from: date | None, da
     raise HTTPException(status_code=404, detail=f"Unknown report type '{report_type}'.")
 
 
+def _filtered_report_data(db, report_type, date_from, date_to, search):
+    if date_from and date_to and date_from > date_to:
+        raise HTTPException(status_code=400, detail="Report start date must not be after end date.")
+    title, headers, rows, totals = _build_report_data(db, report_type, date_from, date_to, None)
+    if search:
+        needle = search.casefold().strip()
+        rows = [row for row in rows if any(needle in str(cell).casefold() for cell in row)]
+    numeric = {"daily_receipt": [5, 6, 7], "daily_issue": [5, 6, 7], "wagon_handling": [2, 3, 4, 5, 6, 7],
+        "pending_wagons": [2, 3, 4, 5, 6, 7], "quantity_discrepancy": [2, 3, 4, 5, 6, 7],
+        "truck_movement": [5, 6, 7], "pending_truck_trips": [5, 6, 7], "activity_handling": [7, 8],
+        "workslip_register": [5, 6, 7], "unbilled_workslips": [5, 6, 7], "approved_workslips": [5, 6, 7],
+        "bill_register": [4, 5, 6, 7, 8], "payment_status": [4, 5, 6, 7, 8]}.get(report_type, [])
+    if totals is not None:
+        totals = ["TOTAL"] + [""] * (len(headers) - 1)
+        for column in numeric:
+            totals[column] = str(sum((Decimal(str(row[column])) for row in rows), Decimal("0")))
+    return title, headers, rows, totals
+
+
 @router.get("/{report_type}")
 def get_report(
     report_type: str,
     date_from: date | None = None,
     date_to: date | None = None,
     search: str | None = None,
-    page: int = 1,
-    page_size: int = 50,
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=50, ge=1, le=500),
     admin: User = Depends(require_admin),
     db: Session = Depends(get_db),
 ):
-    title, headers, rows, totals = _build_report_data(db, report_type, date_from, date_to, search)
-    if search:
-        s = search.lower()
-        rows = [r for r in rows if any(s in str(c).lower() for c in r)]
+    title, headers, rows, totals = _filtered_report_data(db, report_type, date_from, date_to, search)
     total_count = len(rows)
     start = max(0, (page - 1) * page_size)
     paged = rows[start : start + page_size]
@@ -159,10 +188,13 @@ def export_report(
     fmt: str,
     date_from: date | None = None,
     date_to: date | None = None,
+    search: str | None = None,
     admin: User = Depends(require_admin),
     db: Session = Depends(get_db),
 ):
-    title, headers, rows, totals = _build_report_data(db, report_type, date_from, date_to, None)
+    title, headers, rows, totals = _filtered_report_data(db, report_type, date_from, date_to, search)
+    if len(rows) > 10000:
+        raise HTTPException(status_code=413, detail="Narrow the report date range or search to export at most 10,000 rows per file.")
     meta = [[f"Period: {date_from.isoformat() if date_from else 'All'} to {date_to.isoformat() if date_to else 'All'}", f"Total Records: {len(rows)}"]]
     if fmt.lower() == "pdf":
         data = generate_table_pdf(title=f"H&T Contract of FCI — {title}", subtitle="Management Information System Report", metadata_rows=meta, headers=headers, rows=rows, totals_row=totals)

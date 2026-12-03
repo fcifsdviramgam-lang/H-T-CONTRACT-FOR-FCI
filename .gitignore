@@ -9,3 +9,7 @@ node_modules/
 frontend/dist/
 *.db
 uploads/
+.coverage
+coverage.xml
+test-results/
+playwright-report/

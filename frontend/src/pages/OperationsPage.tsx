@@ -1,4 +1,7 @@
-import React, { useEffect, useState } from "react";
+import { localDate } from "../services/format";
+import { SafeForm } from "../components/SafeForm";
+import { useEntryDraft } from "../services/useEntryDraft";
+import React, { useEffect, useState, useRef } from "react";
 import { Plus, Repeat, CheckCircle2, Upload, Activity } from "lucide-react";
 import { apiFetch } from "../services/api";
 import { getLastQuickSelection, saveLastQuickSelection } from "../services/offlineQueue";
@@ -14,6 +17,12 @@ interface OperationsPageProps {
 }
 
 export const OperationsPage: React.FC<OperationsPageProps> = ({ kind, user, masters, lang, onOfflineQueued }) => {
+  const draftKey = `fci_ht_entry:${user.id}:${kind}:`;
+  const [savedOperation, setSavedOperation] = useEntryDraft(draftKey + "operation", "");
+  const selectedId = useRef(savedOperation);
+  const selectionRequest = useRef<AbortController | null>(null);
+  const listRequest = useRef<AbortController | null>(null);
+  const [operationPage, setOperationPage] = useState(0);
   const [ops, setOps] = useState<any[]>([]);
   const [selectedOp, setSelectedOp] = useState<any | null>(null);
   const [wagons, setWagons] = useState<any[]>([]);
@@ -25,27 +34,27 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({ kind, user, mast
   const [err, setErr] = useState("");
 
   // Create Operation form
-  const [subtype, setSubtype] = useState(kind === "RECEIPT" ? "RAILWAY_RECEIPT" : "RAILWAY_DISPATCH");
-  const [depotId, setDepotId] = useState("");
-  const [contractorId, setContractorId] = useState("");
-  const [contractId, setContractId] = useState("");
-  const [commodityId, setCommodityId] = useState("");
-  const [rakeNumber, setRakeNumber] = useState("");
-  const [expectedBags, setExpectedBags] = useState("1000");
+  const [subtype, setSubtype] = useEntryDraft(draftKey + "subtype", kind === "RECEIPT" ? "RAILWAY_RECEIPT" : "RAILWAY_DISPATCH");
+  const [depotId, setDepotId] = useEntryDraft(draftKey + "depot", "");
+  const [contractorId, setContractorId] = useEntryDraft(draftKey + "contractor", "");
+  const [contractId, setContractId] = useEntryDraft(draftKey + "contract", "");
+  const [commodityId, setCommodityId] = useEntryDraft(draftKey + "commodity", "");
+  const [rakeNumber, setRakeNumber] = useEntryDraft(draftKey + "rake", "");
+  const [expectedBags, setExpectedBags] = useEntryDraft(draftKey + "expected", "1000");
 
   // Add Wagon form
   const [wagonNo, setWagonNo] = useState("");
   const [wagonExpBags, setWagonExpBags] = useState("1000");
 
   // Universal Handling Entry (Mobile-first)
-  const [txnWagonId, setTxnWagonId] = useState("");
-  const [txnTruckId, setTxnTruckId] = useState("");
-  const [txnGangId, setTxnGangId] = useState("");
-  const [txnActivityId, setTxnActivityId] = useState("");
-  const [txnSource, setTxnSource] = useState(kind === "RECEIPT" ? "Wagon" : "Godown");
-  const [txnDest, setTxnDest] = useState(kind === "RECEIPT" ? "Truck / Platform" : "Wagon / Truck");
-  const [txnBags, setTxnBags] = useState("");
-  const [recordPhysical, setRecordPhysical] = useState(true);
+  const [txnWagonId, setTxnWagonId] = useEntryDraft(draftKey + "wagon", "");
+  const [txnTruckId, setTxnTruckId] = useEntryDraft(draftKey + "truck", "");
+  const [txnGangId, setTxnGangId] = useEntryDraft(draftKey + "gang", "");
+  const [txnActivityId, setTxnActivityId] = useEntryDraft(draftKey + "activity", "");
+  const [txnSource, setTxnSource] = useEntryDraft(draftKey + "source", kind === "RECEIPT" ? "Wagon" : "Godown");
+  const [txnDest, setTxnDest] = useEntryDraft(draftKey + "destination", kind === "RECEIPT" ? "Truck / Platform" : "Wagon / Truck");
+  const [txnBags, setTxnBags] = useEntryDraft(draftKey + "bags", "");
+  const [recordPhysical, setRecordPhysical] = useEntryDraft(draftKey + "physical", true);
 
   // Gang Allocation Workbench (Multi-Wagon / Multi-Truck)
   const [allocGangId, setAllocGangId] = useState("");
@@ -55,34 +64,57 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({ kind, user, mast
   const [allocPlannedBags, setAllocPlannedBags] = useState("500");
 
   const loadList = async () => {
+    listRequest.current?.abort();
+    const request = new AbortController();
+    listRequest.current = request;
+    try {
     const [opList, gList, tList] = await Promise.all([
-      apiFetch<any[]>(`/api/v1/operations?operation_kind=${kind}`),
-      apiFetch<any[]>("/api/v1/labour/gangs"),
-      apiFetch<any[]>("/api/v1/trucks"),
+      apiFetch<any[]>(`/api/v1/operations?operation_kind=${kind}&limit=200&offset=${operationPage * 200}`, { signal: request.signal }),
+      apiFetch<any[]>("/api/v1/labour/gangs", { signal: request.signal }),
+      apiFetch<any[]>("/api/v1/trucks", { signal: request.signal }),
     ]);
+    if (request.signal.aborted) return;
     setOps(opList);
     setGangs(gList);
     setTrucks(tList);
+    } catch (cause: any) { if (!request.signal.aborted) setErr(cause.message); }
   };
 
   const loadSelected = async (opId: number) => {
+    selectionRequest.current?.abort();
+    const request = new AbortController();
+    selectionRequest.current = request;
+    try {
     const [detail, wList, txList, live] = await Promise.all([
-      apiFetch<any>(`/api/v1/operations/${opId}`),
-      apiFetch<any[]>(`/api/v1/operations/${opId}/wagons`),
-      apiFetch<any[]>(`/api/v1/operations/${opId}/transactions`),
-      apiFetch<any[]>(`/api/v1/operations/${opId}/live-monitor`),
+      apiFetch<any>(`/api/v1/operations/${opId}`, { signal: request.signal }),
+      apiFetch<any[]>(`/api/v1/operations/${opId}/wagons`, { signal: request.signal }),
+      apiFetch<any[]>(`/api/v1/operations/${opId}/transactions`, { signal: request.signal }),
+      apiFetch<any[]>(`/api/v1/operations/${opId}/live-monitor`, { signal: request.signal }),
     ]);
+    if (request.signal.aborted) return;
+    if (selectedId.current !== String(opId)) {
+      setTxnWagonId("");
+      setAllocWagonIds([]);
+      setAllocTruckIds([]);
+    }
+    selectedId.current = String(opId);
+    setSavedOperation(String(opId));
     setSelectedOp(detail);
     setWagons(wList);
     setTxns(txList);
     setLiveRows(live);
+    } catch (cause: any) { if (!request.signal.aborted) setErr(cause.message); }
   };
 
   useEffect(() => {
     setSelectedOp(null);
-    setSubtype(kind === "RECEIPT" ? "RAILWAY_RECEIPT" : "RAILWAY_DISPATCH");
-    loadList();
-  }, [kind]);
+    loadList().catch((cause) => setErr(cause.message));
+    return () => { selectionRequest.current?.abort(); listRequest.current?.abort(); };
+  }, [kind, operationPage]);
+
+  useEffect(() => {
+    if (savedOperation) void loadSelected(Number(savedOperation));
+  }, []);
 
   const handleCreateOp = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -93,7 +125,7 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({ kind, user, mast
         body: JSON.stringify({
           operation_kind: kind,
           operation_subtype: subtype,
-          operation_date: new Date().toISOString().slice(0, 10),
+          operation_date: localDate(),
           depot_id: Number(depotId),
           contractor_id: Number(contractorId),
           contract_id: Number(contractId),
@@ -150,7 +182,7 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({ kind, user, mast
     setErr("");
     const payload = {
       operation_id: selectedOp.id,
-      transaction_date: new Date().toISOString().slice(0, 10),
+      transaction_date: localDate(),
       source_location: txnSource,
       destination_location: txnDest,
       wagon_id: txnWagonId ? Number(txnWagonId) : undefined,
@@ -170,6 +202,7 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({ kind, user, mast
         offlineLabel: `${kind} Handling (${txnBags} bags)`,
       });
       if (r.queuedOffline) {
+        setTxnBags("");
         setMsg("Saved offline to queue — will sync when internet returns.");
         onOfflineQueued();
       } else {
@@ -217,11 +250,15 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({ kind, user, mast
   };
 
   const completeAssignment = async (row: any) => {
+    const answer = window.prompt(`Actual bags completed by ${row.gang_code}:`, String(row.actual_bags || 0));
+    if (answer === null) return;
+    const actual = Number(answer);
+    if (!answer.trim() || !Number.isInteger(actual) || actual < 0) { setErr("Enter a whole, non-negative actual bag count."); return; }
     setErr("");
     try {
       await apiFetch(`/api/v1/operations/allocations/${row.id}`, {
         method: "PATCH",
-        body: JSON.stringify({ status: "COMPLETED", actual_bags: row.planned_bags }),
+        body: JSON.stringify({ status: "COMPLETED", actual_bags: actual, expected_updated_at: row.updated_at }),
       });
       setMsg(`Assignment completed and gang ${row.gang_code} updated.`);
       if (selectedOp) await loadSelected(selectedOp.id);
@@ -240,7 +277,8 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({ kind, user, mast
     try {
       await apiFetch(`/api/v1/operations/transactions/${tx.id}/authorize-correction`, {
         method: "POST",
-        body: JSON.stringify({ actual_bags: Number(newBags), reason }),
+        body: JSON.stringify({ actual_bags: Number(newBags),
+          expected_version: tx.version, reason }),
       });
       setMsg(`Authorized correction recorded on ${tx.transaction_code}.`);
       if (selectedOp) await loadSelected(selectedOp.id);
@@ -280,7 +318,7 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({ kind, user, mast
       {err && <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-sm text-red-700">{err}</div>}
 
       {/* Create Operation Card */}
-      <form onSubmit={handleCreateOp} className="bg-white rounded-xl border border-slate-200 p-4 space-y-3">
+      <SafeForm onSubmit={handleCreateOp} className="bg-white rounded-xl border border-slate-200 p-4 space-y-3">
         <h2 className="text-sm font-bold text-slate-800 flex items-center gap-2">
           <Plus className="w-4 h-4 text-fci-700" /> Create {kind === "RECEIPT" ? "Receipt" : "Issue"} Operation
         </h2>
@@ -308,7 +346,7 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({ kind, user, mast
           <input type="number" inputMode="numeric" min="0" value={expectedBags} onChange={(e) => setExpectedBags(e.target.value)} placeholder="Expected Bags" className="h-11 px-3 rounded-lg border border-slate-300 text-sm" />
           <button type="submit" className="touch-btn bg-fci-700 hover:bg-fci-800 text-white text-sm">Create Operation</button>
         </div>
-      </form>
+      </SafeForm>
 
       {/* Active Operations List */}
       <div className="bg-white rounded-xl border border-slate-200 p-4">
@@ -336,6 +374,7 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({ kind, user, mast
       </div>
 
       {/* Selected Operation Workspace */}
+      <div className="flex gap-3 items-center no-print"><button disabled={operationPage === 0} onClick={() => setOperationPage((page) => page - 1)} className="px-3 py-2 border rounded disabled:opacity-40">Previous operations</button><span>Page {operationPage + 1}</span><button disabled={ops.length < 200} onClick={() => setOperationPage((page) => page + 1)} className="px-3 py-2 border rounded disabled:opacity-40">More operations</button></div>
       {selectedOp && (
         <div className="space-y-4">
           <div className="bg-white rounded-xl border border-slate-200 p-4 flex flex-wrap items-center justify-between gap-3">
@@ -367,11 +406,11 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({ kind, user, mast
                 <input type="file" accept=".xlsx" className="hidden" onChange={handleExcelUpload} />
               </label>
             </div>
-            <form onSubmit={handleAddWagon} className="flex flex-wrap gap-2">
+            <SafeForm onSubmit={handleAddWagon} className="flex flex-wrap gap-2">
               <input required value={wagonNo} onChange={(e) => setWagonNo(e.target.value)} placeholder="Wagon No (e.g. W001)" className="h-10 px-3 rounded-lg border border-slate-300 text-sm" />
               <input type="number" inputMode="numeric" min="0" value={wagonExpBags} onChange={(e) => setWagonExpBags(e.target.value)} placeholder="Expected Bags" className="h-10 px-3 rounded-lg border border-slate-300 text-sm w-36" />
               <button type="submit" className="h-10 px-4 rounded-lg bg-slate-800 text-white text-sm font-medium">Add Wagon</button>
-            </form>
+            </SafeForm>
             <div className="overflow-x-auto">
               <table className="w-full text-xs border-collapse">
                 <thead>
@@ -401,7 +440,7 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({ kind, user, mast
           </div>
 
           {/* Mobile-First Universal Handling Activity Entry */}
-          <form onSubmit={handleQuickHandlingSubmit} className="bg-white rounded-xl border border-slate-200 p-4 space-y-3">
+          <SafeForm onSubmit={handleQuickHandlingSubmit} className="bg-white rounded-xl border border-slate-200 p-4 space-y-3">
             <div className="flex items-center justify-between">
               <h4 className="text-sm font-bold text-slate-800">Universal Handling Activity Entry</h4>
               <button type="button" onClick={repeatLast} className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-xs font-medium">
@@ -434,14 +473,14 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({ kind, user, mast
               </label>
             </div>
             <button type="submit" className="touch-btn bg-fci-700 hover:bg-fci-800 text-white text-sm">{t(lang, "quickSave")} Activity</button>
-          </form>
+          </SafeForm>
 
           {/* Gang-to-Wagon/Truck Multi-Allocation Workbench & Live Monitor */}
           <div className="bg-white rounded-xl border border-slate-200 p-4 space-y-3">
             <h4 className="text-sm font-bold text-slate-800 flex items-center gap-2">
               <Activity className="w-4 h-4 text-fci-700" /> Gang-to-Wagon &amp; Truck Allocation + Live Monitor
             </h4>
-            <form onSubmit={handleAllocateGang} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+            <SafeForm onSubmit={handleAllocateGang} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
               <select required value={allocGangId} onChange={(e) => setAllocGangId(e.target.value)} className="h-11 px-3 rounded-lg border border-slate-300 text-sm bg-white">
                 <option value="">Select Gang</option>
                 {gangs.map((g) => <option key={g.id} value={g.id}>{g.gang_code} ({g.availability_status})</option>)}
@@ -470,7 +509,7 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({ kind, user, mast
                 <input type="number" inputMode="numeric" min="0" value={allocPlannedBags} onChange={(e) => setAllocPlannedBags(e.target.value)} placeholder="Planned Bags" className="h-10 px-3 rounded-lg border border-slate-300 text-sm" />
                 <button type="submit" className="h-10 rounded-lg bg-slate-800 text-white text-xs font-medium">Allocate Gang</button>
               </div>
-            </form>
+            </SafeForm>
 
             {liveRows.length > 0 && (
               <div className="overflow-x-auto">

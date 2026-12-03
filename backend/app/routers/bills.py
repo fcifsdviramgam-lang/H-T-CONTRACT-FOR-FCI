@@ -1,18 +1,19 @@
 from datetime import datetime
 from decimal import Decimal
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request, Query
 from fastapi.responses import Response
 from sqlalchemy import func
-from sqlalchemy.orm import Session
-from app.database import get_db
-from app.models import Bill, BillItem, BillWorkslipLink, Workslip, Contract, Payment, User
+from sqlalchemy.orm import Session, selectinload, joinedload
+from app.database import get_db, protect_writes
+from app.models import Bill, BillItem, BillWorkslipLink, Workslip, Contract, Payment, User, WorkslipTransactionLink, HandlingTransaction
 from app.schemas import BillGenerateRequest, BillStatusAction, PaymentRecordRequest
 from app.security import require_admin, get_client_ip
 from app.services.billing import calculate_bill_totals
 from app.services.exports import generate_table_pdf, generate_table_excel
 from app.services.audit import write_audit_log
+from app.services.idempotency import validate_replay
 
-router = APIRouter(prefix="/api/v1/bills", tags=["Contractor Bill Management"])
+router = APIRouter(dependencies=[Depends(protect_writes)], prefix="/api/v1/bills", tags=["Contractor Bill Management"])
 
 
 def _serialize_bill(b: Bill) -> dict:
@@ -69,11 +70,11 @@ def _serialize_bill(b: Bill) -> dict:
 
 
 @router.get("")
-def list_bills(status: str | None = None, admin: User = Depends(require_admin), db: Session = Depends(get_db)):
-    q = db.query(Bill)
+def list_bills(status: str | None = None, limit: int = Query(default=200, ge=1, le=1000), offset: int = Query(default=0, ge=0), admin: User = Depends(require_admin), db: Session = Depends(get_db)):
+    q = db.query(Bill).options(joinedload(Bill.contractor), joinedload(Bill.contract), joinedload(Bill.depot), selectinload(Bill.items), selectinload(Bill.payments), selectinload(Bill.workslip_links).joinedload(BillWorkslipLink.workslip))
     if status:
         q = q.filter(Bill.status == status.upper())
-    return [_serialize_bill(b) for b in q.order_by(Bill.id.desc()).all()]
+    return [_serialize_bill(b) for b in q.order_by(Bill.id.desc()).offset(offset).limit(limit).all()]
 
 
 @router.post("/generate", status_code=201)
@@ -86,17 +87,22 @@ def generate_bill(
     if payload.idempotency_key:
         existing = db.query(Bill).filter(Bill.idempotency_key == payload.idempotency_key).first()
         if existing:
+            validate_replay(existing, admin.id, "prepared_by_id", {"contract_id": payload.contract_id, "contractor_id": payload.contractor_id, "depot_id": payload.depot_id, "bill_date": payload.bill_date, "billing_period_from": payload.billing_period_from, "billing_period_to": payload.billing_period_to})
             return _serialize_bill(existing)
 
     contract = db.query(Contract).filter(Contract.id == payload.contract_id).first()
     if not contract:
         raise HTTPException(status_code=404, detail="Contract not found.")
+    if not contract.is_active or contract.contractor_id != payload.contractor_id or contract.depot_id not in (None, payload.depot_id):
+        raise HTTPException(status_code=400, detail="Bill contractor/depot does not match the active contract.")
 
     workslips = db.query(Workslip).filter(Workslip.id.in_(payload.workslip_ids)).all()
     if len(workslips) != len(set(payload.workslip_ids)):
         raise HTTPException(status_code=404, detail="One or more selected workslips were not found.")
 
     for ws in workslips:
+        if ws.depot_id != payload.depot_id:
+            raise HTTPException(status_code=400, detail="Workslip belongs to a different depot.")
         if ws.contractor_id != payload.contractor_id or ws.contract_id != payload.contract_id:
             raise HTTPException(status_code=400, detail=f"Workslip {ws.workslip_number} does not belong to the selected contractor/contract.")
         if ws.status != "APPROVED":
@@ -114,6 +120,9 @@ def generate_bill(
                 status_code=409,
                 detail=f"Duplicate billing prevented: workslip {ws.workslip_number} is already included in an active bill.",
             )
+    source_dates = db.query(func.min(HandlingTransaction.transaction_date), func.max(HandlingTransaction.transaction_date)).join(WorkslipTransactionLink, WorkslipTransactionLink.handling_transaction_id == HandlingTransaction.id).filter(WorkslipTransactionLink.workslip_id.in_(payload.workslip_ids), WorkslipTransactionLink.is_active == True).one()
+    if source_dates[0] is not None and (source_dates[0] < payload.billing_period_from or source_dates[1] > payload.billing_period_to):
+        raise HTTPException(status_code=400, detail="Source work dates are outside the selected billing period.")
 
     count = db.query(func.count(Bill.id)).scalar() or 0
     bill_no = f"BILL-{payload.bill_date.strftime('%Y%m%d')}-{count + 1:04d}"
@@ -224,6 +233,14 @@ def transition_bill_status(
     valid = {"DRAFT", "UNDER_VERIFICATION", "RETURNED", "APPROVED", "SUBMITTED_FOR_PAYMENT", "PARTIALLY_PAID", "PAID", "CANCELLED"}
     if new_status not in valid:
         raise HTTPException(status_code=400, detail="Invalid bill status.")
+    if new_status in ("PAID", "PARTIALLY_PAID"):
+        raise HTTPException(status_code=400, detail="Payment status is derived only from recorded payments.")
+    if bill.status == "CANCELLED":
+        raise HTTPException(status_code=409, detail="Cancelled bills cannot be reopened with released workslips.")
+    if bill.paid_amount > 0 and new_status != bill.status:
+        raise HTTPException(status_code=409, detail="A bill with recorded payments requires a reviewed reversal workflow; it cannot be cancelled or reopened.")
+    if bill.status in ("APPROVED", "SUBMITTED_FOR_PAYMENT") and new_status not in (bill.status, "SUBMITTED_FOR_PAYMENT") and not payload.reason:
+        raise HTTPException(status_code=400, detail="Changing an approved bill requires a recorded reason.")
 
     prev = {"status": bill.status}
     bill.status = new_status
@@ -266,6 +283,11 @@ def record_payment(
     bill = db.query(Bill).filter(Bill.id == bill_id).first()
     if not bill:
         raise HTTPException(status_code=404, detail="Bill not found.")
+    existing = db.query(Payment).filter(Payment.bill_id == bill.id, Payment.payment_reference == payload.payment_reference).first()
+    if existing:
+        if existing.amount != payload.amount or existing.payment_date != payload.payment_date:
+            raise HTTPException(status_code=409, detail="Payment reference is already used for different payment details.")
+        return _serialize_bill(bill)
     if bill.status in ("DRAFT", "UNDER_VERIFICATION", "RETURNED", "CANCELLED"):
         raise HTTPException(status_code=400, detail=f"Cannot record payment on bill with status '{bill.status}'. Approve bill first.")
     remaining = Decimal(str(bill.net_payable_amount)) - Decimal(str(bill.paid_amount))
@@ -341,11 +363,11 @@ def export_bill_excel(bill_id: int, admin: User = Depends(require_admin), db: Se
         raise HTTPException(status_code=404, detail="Bill not found.")
     meta = [
         ["Bill No", b.bill_number, "Date", b.bill_date.isoformat(), "Status", b.status],
-        ["Contractor", b.contractor.name if b.contractor else "-", "Contract", b.contract.contract_number if b.contract else "-", "Net Payable", float(b.net_payable_amount)],
+        ["Contractor", b.contractor.name if b.contractor else "-", "Contract", b.contract.contract_number if b.contract else "-", "Net Payable", str(b.net_payable_amount)],
     ]
     headers = ["Sch. Item", "Activity Description", "Unit", "Quantity", "Rate (INR)", "Amount (INR)"]
-    rows = [[it.schedule_item_number or "-", it.activity_description, it.unit_of_measurement, float(it.quantity), float(it.rate), float(it.amount)] for it in b.items]
-    totals = ["NET", "NET PAYABLE AMOUNT", "", "", "", float(b.net_payable_amount)]
+    rows = [[it.schedule_item_number or "-", it.activity_description, it.unit_of_measurement, str(it.quantity), str(it.rate), str(it.amount)] for it in b.items]
+    totals = ["NET", "NET PAYABLE AMOUNT", "", "", "", str(b.net_payable_amount)]
     xlsx_bytes = generate_table_excel(
         sheet_title="Contractor Bill",
         title=f"FCI Contractor H&T Bill - {b.bill_number}",
