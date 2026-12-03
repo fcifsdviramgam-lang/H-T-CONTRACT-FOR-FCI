@@ -5,6 +5,7 @@ from datetime import datetime, date
 from decimal import Decimal, InvalidOperation
 from fastapi import APIRouter, Depends, HTTPException, Request, UploadFile, File, Form
 from fastapi.responses import Response
+from pydantic import BaseModel, Field
 from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -20,6 +21,8 @@ from app.models import (
     GangAssignment,
     OperationApproval,
     LabourGang,
+    HandlingActivityType,
+    Truck,
     Commodity,
     WorkslipTransactionLink,
     User,
@@ -573,6 +576,63 @@ def create_gang_allocation(
     )
     db.commit()
     return {"created_assignment_ids": created_ids, "count": len(created_ids)}
+
+
+class ReceiptWagonAssignment(BaseModel):
+    wagon_id: int = Field(gt=0)
+    gang_id: int = Field(gt=0)
+    activity_type_id: int = Field(gt=0)
+    truck_id: int | None = Field(default=None, gt=0)
+    planned_bags: int = Field(gt=0, le=2147483647)
+
+
+RECEIPT_WAGON_WORK = {"PILLING", "DE_PILLING", "DIRECT_WAGON_TO_TRUCK"}
+
+
+@router.post("/{operation_id}/receipt-wagon-assignments", status_code=201)
+def assign_receipt_wagon(
+    operation_id: int, payload: ReceiptWagonAssignment, request: Request,
+    current_user: User = Depends(get_current_user), db: Session = Depends(get_db),
+):
+    op = db.query(Operation).filter(Operation.id == operation_id).with_for_update().first()
+    if not op:
+        raise HTTPException(404, "Operation not found.")
+    allowed = get_allowed_depot_ids(current_user)
+    if allowed is not None and (op.depot_id not in allowed or "receipt" not in (current_user.module_permissions or [])):
+        raise HTTPException(403, "Receipt access is required for this depot.")
+    if op.operation_kind != "RECEIPT":
+        raise HTTPException(400, "This assignment is only available for a Receipt operation.")
+    if op.is_locked:
+        raise HTTPException(403, "Operation is locked.")
+    wagon = db.get(RailwayWagon, payload.wagon_id)
+    if not wagon or wagon.operation_id != operation_id:
+        raise HTTPException(400, "Select a wagon from this receipt.")
+    gang = db.query(LabourGang).filter(LabourGang.id == payload.gang_id).with_for_update().first()
+    if (not gang or not gang.is_active or gang.availability_status == "INACTIVE"
+        or gang.contractor_id != op.contractor_id or gang.assigned_depot_id not in (None, op.depot_id)):
+        raise HTTPException(400, "Select an active gang for this contractor and depot.")
+    activity = db.get(HandlingActivityType, payload.activity_type_id)
+    if not activity or not activity.is_active or activity.code not in RECEIPT_WAGON_WORK or activity.category not in ("RECEIPT", "BOTH"):
+        raise HTTPException(400, "Choose Pilling, De-pilling, or Direct wagon-to-truck loading.")
+    if activity.code == "DIRECT_WAGON_TO_TRUCK":
+        truck = db.get(Truck, payload.truck_id) if payload.truck_id else None
+        if not truck or not truck.is_active or truck.status == "UNAVAILABLE" or truck.contractor_id != op.contractor_id:
+            raise HTTPException(400, "Select an active truck for this contractor for direct loading.")
+    elif payload.truck_id is not None:
+        raise HTTPException(400, "Only direct loading in this form requires a truck.")
+    duplicate = db.query(GangAssignment.id).filter(
+        GangAssignment.operation_id == operation_id, GangAssignment.wagon_id == wagon.id,
+        GangAssignment.gang_id == gang.id, GangAssignment.activity_type_id == activity.id,
+        GangAssignment.truck_id == payload.truck_id,
+        GangAssignment.status.in_(["ASSIGNED", "IN_PROGRESS"]),
+    ).first()
+    if duplicate:
+        raise HTTPException(409, "This gang already has that active assignment. Check the live monitor.")
+    return create_gang_allocation(GangAllocationCreate(
+        operation_id=operation_id, gang_id=gang.id, activity_type_id=activity.id,
+        wagon_ids=[wagon.id], truck_ids=[payload.truck_id] if payload.truck_id else [],
+        planned_bags=payload.planned_bags,
+    ), request, current_user, db)
 
 
 @router.patch("/allocations/{assignment_id}")
