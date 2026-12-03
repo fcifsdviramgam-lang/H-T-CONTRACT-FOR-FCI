@@ -250,6 +250,9 @@ export const ReportsMISPage: React.FC = () => {
     ["truck_movement", "Truck-Wise Movement Report"],
     ["pending_truck_trips", "Pending Truck Trip Report"],
     ["activity_handling", "Activity-Wise Bag Handling Report"],
+    ["rake_handling", "Rake-Wise Verified Handling"],
+    ["commodity_handling", "Commodity-Wise Verified Handling"],
+    ["godown_activity", "Godown-Wise Verified Activity"],
     ["labour_attendance", "Daily Labour Attendance Report"],
     ["workslip_register", "Workslip Register"],
     ["approved_workslips", "Approved Workslip Report"],
@@ -282,6 +285,9 @@ export const ReportsMISPage: React.FC = () => {
         <div className="bg-white rounded-xl border border-slate-200 p-4 overflow-x-auto">
           <h3 className="text-base font-bold text-slate-900 mb-3">{data.title} ({data.total_count} records)</h3>
           <p className="text-xs text-slate-600 mb-2">Downloads include all matching records using the filters last applied.</p>
+          {["rake_handling", "commodity_handling", "godown_activity"].includes(applied.type) && (
+            <p className="text-xs text-slate-600 mb-2">Verified and approved handling entries only. Bags handled can include repeated handling steps and are not physical stock movements. Missing links are shown rather than guessed.</p>
+          )}
           {data.total_count === 0 && <p className="text-sm text-slate-700 py-2">No records match these filters.</p>}
           <table className="w-full text-xs border-collapse">
             <thead>
