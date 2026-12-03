@@ -1,16 +1,22 @@
 from datetime import datetime
+from hashlib import sha256
+import json
+from zoneinfo import ZoneInfo
 from decimal import Decimal
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile
+from pydantic import BaseModel, Field
 from fastapi.responses import Response
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 from app.database import get_db
-from app.models import Bill, BillItem, BillWorkslipLink, Workslip, Contract, Payment, User
+from app.models import Bill, BillItem, BillWorkslipLink, Workslip, Contract, Payment, User, WorkslipTransactionLink, HandlingTransaction
 from app.schemas import BillGenerateRequest, BillStatusAction, PaymentRecordRequest
 from app.security import require_admin, get_client_ip
 from app.services.billing import calculate_bill_totals
 from app.services.exports import generate_table_pdf, generate_table_excel
 from app.services.audit import write_audit_log
+
+from app.services.workslip_photo import MAX_PHOTO_BYTES, PhotoUnavailable, scan_photo
 
 router = APIRouter(prefix="/api/v1/bills", tags=["Contractor Bill Management"])
 
@@ -83,6 +89,10 @@ def generate_bill(
     admin: User = Depends(require_admin),
     db: Session = Depends(get_db),
 ):
+    return _generate_bill(payload, request, admin, db)
+
+
+def _generate_bill(payload: BillGenerateRequest, request: Request, admin: User, db: Session, source: str | None = None):
     if payload.idempotency_key:
         existing = db.query(Bill).filter(Bill.idempotency_key == payload.idempotency_key).first()
         if existing:
@@ -92,7 +102,8 @@ def generate_bill(
     if not contract:
         raise HTTPException(status_code=404, detail="Contract not found.")
 
-    workslips = db.query(Workslip).filter(Workslip.id.in_(payload.workslip_ids)).all()
+    workslips = (db.query(Workslip).filter(Workslip.id.in_(payload.workslip_ids))
+                 .order_by(Workslip.id).with_for_update().all())
     if len(workslips) != len(set(payload.workslip_ids)):
         raise HTTPException(status_code=404, detail="One or more selected workslips were not found.")
 
@@ -201,12 +212,107 @@ def generate_bill(
         action="BILL_GENERATED",
         entity_type="BILL",
         entity_id=bill.id,
-        updated_value={"bill_number": bill.bill_number, "gross_amount": str(bill.gross_amount), "net_payable_amount": str(bill.net_payable_amount)},
+        updated_value={"bill_number": bill.bill_number, "gross_amount": str(bill.gross_amount),
+                       "net_payable_amount": str(bill.net_payable_amount),
+                       **({"source": source, "workslip_ids": [ws.id for ws in workslips]} if source else {})},
         ip_address=get_client_ip(request),
     )
     db.commit()
     db.refresh(bill)
     return _serialize_bill(bill)
+
+
+@router.post("/photo/scan")
+def scan_workslip_photo(file: UploadFile = File(...), admin: User = Depends(require_admin)):
+    try:
+        if file.content_type not in ("image/jpeg", "image/png"):
+            raise ValueError("Choose a JPEG or PNG photo.")
+        return {"references": scan_photo(file.file.read(MAX_PHOTO_BYTES + 1))}
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    except PhotoUnavailable as exc:
+        raise HTTPException(503, "Photo reading is temporarily unavailable. Enter the workslip number manually.") from exc
+
+
+def _photo_bill_review(db: Session, number: str, *, lock: bool = False):
+    number = number.strip().upper()
+    q = db.query(Workslip).filter(Workslip.workslip_number == number)
+    ws = (q.with_for_update() if lock else q).first()
+    if not ws:
+        raise HTTPException(404, "No saved workslip matches this number. Verify and approve the workslip in Workslip Management first.")
+    duplicate = db.query(BillWorkslipLink.id).filter_by(workslip_id=ws.id, is_active=True).first()
+    if duplicate or ws.status == "INCLUDED_IN_BILL":
+        raise HTTPException(409, "This workslip already belongs to a bill. Check Bill Management.")
+    if ws.status != "APPROVED":
+        raise HTTPException(409, "The saved workslip must be approved before a draft bill can be generated.")
+    contract_query = db.query(Contract).filter(Contract.id == ws.contract_id)
+    contract = (contract_query.with_for_update() if lock else contract_query).first()
+    if not ws.items or not contract or contract.contractor_id != ws.contractor_id or (
+        contract.depot_id is not None and contract.depot_id != ws.depot_id
+    ):
+        raise HTTPException(409, "The approved workslip is missing billing lines or a matching contract. Review it in Workslip Management.")
+    first, last = (db.query(func.min(HandlingTransaction.transaction_date), func.max(HandlingTransaction.transaction_date))
+                   .join(WorkslipTransactionLink, WorkslipTransactionLink.handling_transaction_id == HandlingTransaction.id)
+                   .filter(WorkslipTransactionLink.workslip_id == ws.id, WorkslipTransactionLink.is_active.is_(True)).one())
+    period_from = (ws.period_from or first or ws.workslip_date).isoformat()
+    period_to = (ws.period_to or last or ws.workslip_date).isoformat()
+    if period_from > period_to:
+        raise HTTPException(409, "The workslip's billing period is invalid. Correct it before billing.")
+    items = [{
+        "id": line.id, "description": line.description, "quantity": str(line.quantity),
+        "unit": line.unit_of_measurement, "rate": str(line.applicable_rate), "amount": str(line.calculated_amount),
+        "schedule_item_number": line.schedule_item_number, "bags": line.bags_count,
+        "weight_mt": str(line.weight_mt),
+    } for line in sorted(ws.items, key=lambda row: row.id)]
+    totals = calculate_bill_totals(
+        gross_amount=sum((Decimal(row["amount"]) for row in items), Decimal(0)),
+        gst_percent=contract.default_gst_percent, tds_percent=contract.default_tds_percent,
+        rounding_rule=contract.rounding_rule,
+    )
+    review = {
+        "workslip_id": ws.id, "workslip_number": ws.workslip_number, "workslip_date": ws.workslip_date.isoformat(),
+        "contractor_id": ws.contractor_id, "contractor_name": ws.contractor.name, "contract_id": ws.contract_id,
+        "contract_number": contract.contract_number, "depot_id": ws.depot_id, "depot_name": ws.depot.name,
+        "period_from": period_from, "period_to": period_to, "total_bags": ws.total_bags,
+        "bill_date": datetime.now(ZoneInfo("Asia/Kolkata")).date().isoformat(),
+        "gst_percent": str(contract.default_gst_percent), "tds_percent": str(contract.default_tds_percent),
+        "items": items, **{key: str(val) for key, val in totals.items()},
+    }
+    review["review_key"] = sha256(json.dumps(review, sort_keys=True).encode("utf-8")).hexdigest()
+    return review
+
+
+@router.get("/photo/review")
+def review_workslip_photo(
+    response: Response, number: str = Query(min_length=1, max_length=60),
+    admin: User = Depends(require_admin), db: Session = Depends(get_db),
+):
+    response.headers["Cache-Control"] = "no-store"
+    return _photo_bill_review(db, number)
+
+
+class PhotoBillConfirmation(BaseModel):
+    number: str = Field(min_length=1, max_length=60)
+    review_key: str = Field(pattern=r"^[a-f0-9]{64}$")
+    confirmed: bool = Field(strict=True)
+
+
+@router.post("/photo/generate", status_code=201)
+def generate_reviewed_photo_bill(
+    payload: PhotoBillConfirmation, request: Request,
+    admin: User = Depends(require_admin), db: Session = Depends(get_db),
+):
+    if not payload.confirmed:
+        raise HTTPException(400, "Confirm that the photo matches the approved workslip before creating a draft.")
+    review = _photo_bill_review(db, payload.number, lock=True)
+    if review["review_key"] != payload.review_key:
+        raise HTTPException(409, "The bill details changed. Review the workslip and confirm again.")
+    return _generate_bill(BillGenerateRequest(
+        bill_date=review["bill_date"], contractor_id=review["contractor_id"],
+        contract_id=review["contract_id"], depot_id=review["depot_id"],
+        billing_period_from=review["period_from"], billing_period_to=review["period_to"],
+        workslip_ids=[review["workslip_id"]], gst_percent=review["gst_percent"], tds_percent=review["tds_percent"],
+    ), request, admin, db, source="WORKSLIP_PHOTO_REVIEW")
 
 
 @router.post("/{bill_id}/status")
