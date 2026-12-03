@@ -29,10 +29,16 @@ class Settings(BaseModel):
     DEFAULT_ADMIN_NAME: str = os.getenv("DEFAULT_ADMIN_NAME", "System Administrator")
 
 
+def normalize_database_url(url: str) -> str:
+    # Select the installed psycopg2 driver explicitly; SQLAlchemy's default can change.
+    if url.startswith("postgres://"):
+        return url.replace("postgres://", "postgresql+psycopg2://", 1)
+    if url.startswith("postgresql://"):
+        return url.replace("postgresql://", "postgresql+psycopg2://", 1)
+    return url
+
+
 @lru_cache()
 def get_settings() -> Settings:
-    url = os.getenv("DATABASE_URL", "sqlite:///./fci_ht_local.db")
-    # Render provides postgres:// sometimes; SQLAlchemy 2 requires postgresql://
-    if url.startswith("postgres://"):
-        url = url.replace("postgres://", "postgresql://", 1)
+    url = normalize_database_url(os.getenv("DATABASE_URL", "sqlite:///./fci_ht_local.db"))
     return Settings(DATABASE_URL=url)
