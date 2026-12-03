@@ -38,6 +38,18 @@ def dashboard_summary(
 ):
     day = target_date or date.today()
     allowed_depots = get_allowed_depot_ids(current_user)
+    is_admin = bool(current_user.role and current_user.role.code == "ADMIN")
+
+    has_op_filter = any([
+        allowed_depots is not None and len(allowed_depots) > 0,
+        depot_id is not None,
+        railway_siding_id is not None,
+        contractor_id is not None,
+        commodity_id is not None,
+        user_id is not None,
+        operation_kind is not None,
+        rake_number is not None,
+    ])
 
     op_q = db.query(Operation)
     if allowed_depots is not None and len(allowed_depots) > 0:
@@ -54,27 +66,30 @@ def dashboard_summary(
         op_q = op_q.filter(Operation.created_by_id == user_id)
     if operation_kind:
         op_q = op_q.filter(Operation.operation_kind == operation_kind.upper())
+    if rake_number:
+        op_q = op_q.join(RailwayRake, RailwayRake.operation_id == Operation.id).filter(
+            RailwayRake.rake_number.ilike(f"%{rake_number}%")
+        )
 
     op_ids = [o.id for o in op_q.all()]
 
     pm_q = db.query(PhysicalMovement).filter(PhysicalMovement.movement_date == day)
-    if op_ids:
-        pm_q = pm_q.filter(PhysicalMovement.operation_id.in_(op_ids))
-    elif depot_id or contractor_id or commodity_id:
-        pm_q = pm_q.filter(PhysicalMovement.id == -1)
+    if has_op_filter:
+        pm_q = pm_q.filter(PhysicalMovement.operation_id.in_(op_ids)) if op_ids else pm_q.filter(PhysicalMovement.id == -1)
 
-    today_receipt_bags = sum(p.physical_bags for p in pm_q.all() if p.movement_kind == "RECEIPT")
-    today_issue_bags = sum(p.physical_bags for p in pm_q.all() if p.movement_kind == "ISSUE")
-    total_mt = sum((Decimal(str(p.physical_weight_mt)) for p in pm_q.all()), Decimal("0.0000"))
+    pm_rows = pm_q.all()
+    today_receipt_bags = sum(p.physical_bags for p in pm_rows if p.movement_kind == "RECEIPT")
+    today_issue_bags = sum(p.physical_bags for p in pm_rows if p.movement_kind == "ISSUE")
+    total_mt = sum((Decimal(str(p.physical_weight_mt)) for p in pm_rows), Decimal("0.0000"))
 
     rake_q = db.query(RailwayRake).filter(RailwayRake.status == "ACTIVE")
-    if rake_number:
-        rake_q = rake_q.filter(RailwayRake.rake_number.ilike(f"%{rake_number}%"))
+    if has_op_filter:
+        rake_q = rake_q.filter(RailwayRake.operation_id.in_(op_ids)) if op_ids else rake_q.filter(RailwayRake.id == -1)
     active_rakes = rake_q.count()
 
     wagon_q = db.query(RailwayWagon)
-    if op_ids:
-        wagon_q = wagon_q.filter(RailwayWagon.operation_id.in_(op_ids))
+    if has_op_filter:
+        wagon_q = wagon_q.filter(RailwayWagon.operation_id.in_(op_ids)) if op_ids else wagon_q.filter(RailwayWagon.id == -1)
     total_wagons = wagon_q.count()
     completed_wagons = wagon_q.filter(RailwayWagon.status.in_(["UNLOADING_COMPLETED", "LOADING_COMPLETED", "VERIFIED"])).count()
     pending_wagons = max(0, total_wagons - completed_wagons)
@@ -82,30 +97,44 @@ def dashboard_summary(
     trucks_available = db.query(Truck).filter(Truck.is_active == True, Truck.status == "AVAILABLE").count()
     trucks_loading = db.query(Truck).filter(Truck.status.in_(["LOADING_IN_PROGRESS", "WAITING_FOR_LOADING"])).count()
     trucks_unloading = db.query(Truck).filter(Truck.status.in_(["UNLOADING_IN_PROGRESS", "WAITING_FOR_UNLOADING"])).count()
-    completed_trips = db.query(TruckTrip).filter(TruckTrip.status == "TRIP_COMPLETED").count()
+    trip_q = db.query(TruckTrip).filter(TruckTrip.status == "TRIP_COMPLETED")
+    if has_op_filter:
+        trip_q = trip_q.filter(TruckTrip.operation_id.in_(op_ids)) if op_ids else trip_q.filter(TruckTrip.id == -1)
+    completed_trips = trip_q.count()
 
     available_gangs = db.query(LabourGang).filter(LabourGang.is_active == True, LabourGang.availability_status == "AVAILABLE").count()
     engaged_gangs = db.query(LabourGang).filter(LabourGang.is_active == True, LabourGang.availability_status.in_(["ENGAGED", "SPLIT"])).count()
     today_attendance = db.query(LabourAttendance).filter(LabourAttendance.attendance_date == day, LabourAttendance.status.in_(["PRESENT", "HALF_DAY"])).count()
 
-    pending_approvals = db.query(HandlingTransaction).filter(HandlingTransaction.approval_status.in_(["PENDING", "SUBMITTED"])).count()
-    pending_workslips = db.query(Workslip).filter(Workslip.status.in_(["DRAFT", "SUBMITTED", "UNDER_VERIFICATION", "RETURNED"])).count()
-    generated_workslips = db.query(Workslip).filter(Workslip.status != "CANCELLED").count()
-    pending_bills = db.query(Bill).filter(Bill.status.in_(["DRAFT", "UNDER_VERIFICATION", "RETURNED"])).count()
-    approved_bills = db.query(Bill).filter(Bill.status.in_(["APPROVED", "SUBMITTED_FOR_PAYMENT", "PARTIALLY_PAID", "PAID"])).count()
-    total_bill_amt = (
-        db.query(func.coalesce(func.sum(Bill.net_payable_amount), Decimal("0.00")))
-        .filter(Bill.status != "CANCELLED")
-        .scalar()
-    ) or Decimal("0.00")
+    ht_q = db.query(HandlingTransaction).filter(HandlingTransaction.approval_status.in_(["PENDING", "SUBMITTED"]))
+    if has_op_filter:
+        ht_q = ht_q.filter(HandlingTransaction.operation_id.in_(op_ids)) if op_ids else ht_q.filter(HandlingTransaction.id == -1)
+    pending_approvals = ht_q.count()
 
-    op_exp_rows = (
-        db.query(Workslip.operation_kind, func.coalesce(func.sum(Workslip.total_amount), Decimal("0.00")))
-        .filter(Workslip.status != "CANCELLED")
-        .group_by(Workslip.operation_kind)
-        .all()
-    )
-    operation_expenditure = {row[0]: str(row[1]) for row in op_exp_rows}
+    if is_admin:
+        pending_workslips = db.query(Workslip).filter(Workslip.status.in_(["DRAFT", "SUBMITTED", "UNDER_VERIFICATION", "RETURNED"])).count()
+        generated_workslips = db.query(Workslip).filter(Workslip.status != "CANCELLED").count()
+        pending_bills = db.query(Bill).filter(Bill.status.in_(["DRAFT", "UNDER_VERIFICATION", "RETURNED"])).count()
+        approved_bills = db.query(Bill).filter(Bill.status.in_(["APPROVED", "SUBMITTED_FOR_PAYMENT", "PARTIALLY_PAID", "PAID"])).count()
+        total_bill_amt = (
+            db.query(func.coalesce(func.sum(Bill.net_payable_amount), Decimal("0.00")))
+            .filter(Bill.status != "CANCELLED")
+            .scalar()
+        ) or Decimal("0.00")
+        op_exp_rows = (
+            db.query(Workslip.operation_kind, func.coalesce(func.sum(Workslip.total_amount), Decimal("0.00")))
+            .filter(Workslip.status != "CANCELLED")
+            .group_by(Workslip.operation_kind)
+            .all()
+        )
+        operation_expenditure = {row[0]: str(row[1]) for row in op_exp_rows}
+    else:
+        pending_workslips = 0
+        generated_workslips = 0
+        pending_bills = 0
+        approved_bills = 0
+        total_bill_amt = Decimal("0.00")
+        operation_expenditure = {}
 
     return {
         "date": day.isoformat(),
@@ -137,6 +166,10 @@ def dashboard_summary(
 
 @router.get("/drilldown/{metric}")
 def dashboard_drilldown(metric: str, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    is_admin = bool(current_user.role and current_user.role.code == "ADMIN")
+    if metric in ("pending_workslips", "pending_contractor_bills") and not is_admin:
+        raise HTTPException(status_code=403, detail="Administrator authorization required.")
+
     if metric == "pending_wagons":
         rows = db.query(RailwayWagon).filter(RailwayWagon.status.notin_(["UNLOADING_COMPLETED", "LOADING_COMPLETED", "VERIFIED"])).all()
         return [{"id": w.id, "wagon_number": w.wagon_number, "expected_bags": w.expected_bags, "actual_bags": w.actual_bags, "balance_bags": w.balance_bags, "status": w.status} for w in rows]

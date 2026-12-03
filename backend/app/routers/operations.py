@@ -17,6 +17,7 @@ from app.models import (
     OperationApproval,
     LabourGang,
     Commodity,
+    WorkslipTransactionLink,
     User,
 )
 from app.schemas import (
@@ -291,15 +292,21 @@ async def import_wagons_excel(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    """Bulk import wagons from an Excel (.xlsx) sheet: columns wagon_number, wagon_type, expected_bags, expected_weight_mt, remarks."""
     op = db.query(Operation).filter(Operation.id == operation_id).first()
     if not op:
         raise HTTPException(status_code=404, detail="Operation not found.")
     enforce_depot_access(current_user, op.depot_id)
+    if op.is_locked:
+        raise HTTPException(status_code=403, detail="Operation is locked.")
+
     content = await file.read()
-    wb = load_workbook(io.BytesIO(content), data_only=True)
+    try:
+        wb = load_workbook(io.BytesIO(content), data_only=True)
+    except Exception:
+        raise HTTPException(status_code=400, detail="Invalid Excel (.xlsx) file.")
     ws = wb.active
     imported, skipped = 0, []
+    seen_wagons = set()
     for idx, row in enumerate(ws.iter_rows(min_row=2, values_only=True), start=2):
         if not row or not row[0]:
             continue
@@ -311,9 +318,10 @@ async def import_wagons_excel(
         if exp_bags < 0:
             skipped.append(f"Row {idx}: negative bags")
             continue
-        if db.query(RailwayWagon).filter(RailwayWagon.operation_id == op.id, RailwayWagon.wagon_number == wno).first():
+        if wno in seen_wagons or db.query(RailwayWagon).filter(RailwayWagon.operation_id == op.id, RailwayWagon.wagon_number == wno).first():
             skipped.append(f"Row {idx}: duplicate wagon {wno}")
             continue
+        seen_wagons.add(wno)
         db.add(
             RailwayWagon(
                 operation_id=op.id,
@@ -340,7 +348,6 @@ def update_wagon(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    """Updates wagon with strict optimistic locking (expected_version) to prevent lost updates across concurrent field users."""
     w = db.query(RailwayWagon).filter(RailwayWagon.id == wagon_id).first()
     if not w:
         raise HTTPException(status_code=404, detail="Wagon not found.")
@@ -410,12 +417,13 @@ def create_gang_allocation(
     if not op:
         raise HTTPException(status_code=404, detail="Operation not found.")
     enforce_depot_access(current_user, op.depot_id)
+    if op.is_locked:
+        raise HTTPException(status_code=403, detail="Operation is locked.")
 
     gang = db.query(LabourGang).filter(LabourGang.id == payload.gang_id).first()
     if not gang:
         raise HTTPException(status_code=404, detail="Labour gang not found.")
 
-    # Prevent conflicting simultaneous gang allocation unless explicitly split into subgroups
     active_other = (
         db.query(GangAssignment)
         .filter(
@@ -475,6 +483,58 @@ def create_gang_allocation(
     )
     db.commit()
     return {"created_assignment_ids": created_ids, "count": len(created_ids)}
+
+
+@router.patch("/allocations/{assignment_id}")
+def update_gang_allocation(
+    assignment_id: int,
+    payload: dict,
+    request: Request,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Updates actual bags/status on a gang assignment and automatically releases the gang to AVAILABLE when all assignments complete."""
+    ga = db.query(GangAssignment).filter(GangAssignment.id == assignment_id).first()
+    if not ga:
+        raise HTTPException(status_code=404, detail="Gang assignment not found.")
+    op = db.query(Operation).filter(Operation.id == ga.operation_id).first()
+    if op:
+        enforce_depot_access(current_user, op.depot_id)
+
+    if "actual_bags" in payload and payload["actual_bags"] is not None:
+        bags = int(payload["actual_bags"])
+        if bags < 0:
+            raise HTTPException(status_code=400, detail="actual_bags cannot be negative.")
+        ga.actual_bags = bags
+    if "status" in payload and payload["status"]:
+        st = str(payload["status"]).upper()
+        if st not in ("ASSIGNED", "IN_PROGRESS", "COMPLETED", "CANCELLED"):
+            raise HTTPException(status_code=400, detail="Invalid assignment status.")
+        ga.status = st
+        if st == "COMPLETED" and not ga.completion_time:
+            ga.completion_time = datetime.utcnow()
+
+    db.flush()
+    remaining_active = (
+        db.query(GangAssignment)
+        .filter(GangAssignment.gang_id == ga.gang_id, GangAssignment.status.in_(["ASSIGNED", "IN_PROGRESS"]))
+        .count()
+    )
+    gang = db.query(LabourGang).filter(LabourGang.id == ga.gang_id).first()
+    if gang and remaining_active == 0:
+        gang.availability_status = "AVAILABLE"
+
+    write_audit_log(
+        db,
+        user=current_user,
+        action="GANG_ASSIGNMENT_UPDATED",
+        entity_type="GANG_ASSIGNMENT",
+        entity_id=ga.id,
+        updated_value={"status": ga.status, "actual_bags": ga.actual_bags, "gang_status": gang.availability_status if gang else None},
+        ip_address=get_client_ip(request),
+    )
+    db.commit()
+    return {"id": ga.id, "status": ga.status, "actual_bags": ga.actual_bags, "gang_availability_status": gang.availability_status if gang else None}
 
 
 @router.get("/{operation_id}/live-monitor")
@@ -559,11 +619,6 @@ def create_handling_transaction(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    """
-    Universal Handling Activity Entry.
-    Maintains physical stock movement strictly separate from handling activity volumes:
-    only creates a PhysicalMovement row when record_physical_movement=True.
-    """
     op = db.query(Operation).filter(Operation.id == payload.operation_id).first()
     if not op:
         raise HTTPException(status_code=404, detail="Operation not found.")
@@ -686,6 +741,10 @@ def update_handling_transaction(
     prev = {"actual_bags": txn.actual_bags, "weight_mt": str(txn.weight_mt), "remarks": txn.remarks}
     if payload.actual_bags is not None:
         txn.actual_bags = payload.actual_bags
+        if payload.weight_mt is None:
+            commodity = db.query(Commodity).filter(Commodity.id == txn.commodity_id).first()
+            bag_kg = commodity.default_bag_weight_kg if commodity else Decimal("50.000")
+            txn.weight_mt = (Decimal(payload.actual_bags) * bag_kg / Decimal("1000")).quantize(Decimal("0.0001"))
     if payload.weight_mt is not None:
         txn.weight_mt = payload.weight_mt
     if payload.remarks is not None:
@@ -703,7 +762,7 @@ def update_handling_transaction(
         ip_address=get_client_ip(request),
     )
     db.commit()
-    return {"id": txn.id, "actual_bags": txn.actual_bags, "version": txn.version}
+    return {"id": txn.id, "actual_bags": txn.actual_bags, "weight_mt": str(txn.weight_mt), "version": txn.version}
 
 
 @router.post("/transactions/{txn_id}/verify")
@@ -753,10 +812,21 @@ def authorize_transaction_correction(
     admin: User = Depends(require_admin),
     db: Session = Depends(get_db),
 ):
-    """Administrator-only authorized correction workflow preserving original record & revision history."""
+    """Administrator-only authorized correction workflow preserving original record, revision history, and workslip/weight consistency."""
     txn = db.query(HandlingTransaction).filter(HandlingTransaction.id == txn_id).first()
     if not txn:
         raise HTTPException(status_code=404, detail="Transaction not found.")
+
+    already_workslipped = (
+        db.query(func.coalesce(func.sum(WorkslipTransactionLink.included_bags), 0))
+        .filter(WorkslipTransactionLink.handling_transaction_id == txn.id, WorkslipTransactionLink.is_active == True)
+        .scalar()
+    ) or 0
+    if payload.actual_bags < int(already_workslipped):
+        raise HTTPException(
+            status_code=409,
+            detail=f"Cannot reduce actual_bags to {payload.actual_bags}: {already_workslipped} bags are already included in an active workslip. Cancel or revise the workslip first.",
+        )
 
     prev_snapshot = {
         "actual_bags": txn.actual_bags,
@@ -767,6 +837,11 @@ def authorize_transaction_correction(
     txn.actual_bags = payload.actual_bags
     if payload.weight_mt is not None:
         txn.weight_mt = payload.weight_mt
+    else:
+        commodity = db.query(Commodity).filter(Commodity.id == txn.commodity_id).first()
+        bag_kg = commodity.default_bag_weight_kg if commodity else Decimal("50.000")
+        txn.weight_mt = (Decimal(payload.actual_bags) * bag_kg / Decimal("1000")).quantize(Decimal("0.0001"))
+
     if payload.remarks is not None:
         txn.remarks = payload.remarks
     txn.version += 1
@@ -793,6 +868,13 @@ def authorize_transaction_correction(
         authorized_by_id=admin.id,
     )
     db.add(rev)
+
+    if txn.wagon_id:
+        w = db.query(RailwayWagon).filter(RailwayWagon.id == txn.wagon_id).first()
+        if w:
+            reconcile_wagon(db, w)
+    if txn.operation:
+        reconcile_operation(db, txn.operation)
 
     write_audit_log(
         db,
@@ -851,8 +933,11 @@ def operation_workflow_action(
     enforce_depot_access(current_user, op.depot_id)
 
     act = payload.action.upper()
-    if act in ("VERIFIED", "APPROVED", "RETURNED", "LOCKED") and not (current_user.role and current_user.role.code == "ADMIN"):
+    is_admin = bool(current_user.role and current_user.role.code == "ADMIN")
+    if act in ("VERIFIED", "APPROVED", "RETURNED", "LOCKED") and not is_admin:
         raise HTTPException(status_code=403, detail="Only Administrator can verify, approve, return, or lock operations.")
+    if op.is_locked and not is_admin:
+        raise HTTPException(status_code=403, detail="Operation is already locked/approved and cannot be modified by a field user.")
 
     prev = {"status": op.status, "is_locked": op.is_locked}
     op.status = act
@@ -860,14 +945,19 @@ def operation_workflow_action(
         op.verified_by_id = current_user.id
         op.verified_at = datetime.utcnow()
         op.is_locked = True
-        # Also mark pending/submitted child transactions as verified/approved
-        for t in db.query(HandlingTransaction).filter(HandlingTransaction.operation_id == op.id, HandlingTransaction.approval_status.in_(["PENDING", "SUBMITTED"])).all():
+        for t in db.query(HandlingTransaction).filter(HandlingTransaction.operation_id == op.id, HandlingTransaction.approval_status.in_(["PENDING", "SUBMITTED", "RETURNED"])).all():
             t.approval_status = "APPROVED" if act in ("APPROVED", "LOCKED") else "VERIFIED"
             t.verified_by_id = current_user.id
             t.verified_at = datetime.utcnow()
             t.is_locked = True
     elif act == "RETURNED":
         op.is_locked = False
+        for t in db.query(HandlingTransaction).filter(HandlingTransaction.operation_id == op.id).all():
+            in_ws = db.query(WorkslipTransactionLink).filter(WorkslipTransactionLink.handling_transaction_id == t.id, WorkslipTransactionLink.is_active == True).first()
+            if not in_ws:
+                t.approval_status = "RETURNED"
+                t.is_locked = False
+                t.return_reason = payload.remarks
 
     db.add(OperationApproval(operation_id=op.id, action=act, acted_by_id=current_user.id, remarks=payload.remarks))
     write_audit_log(

@@ -27,6 +27,9 @@ export default function App() {
   const [lang, setLang] = useState<Language>("en");
   const [masters, setMasters] = useState<MasterBundle>(EMPTY_MASTERS);
   const [offlineCount, setOfflineCount] = useState(getOfflineQueue().length);
+  const [curPwd, setCurPwd] = useState("");
+  const [newPwd, setNewPwd] = useState("");
+  const [pwdErr, setPwdErr] = useState("");
 
   const loadMasters = async () => {
     const [depots, sidings, godowns, commodities, contractors, contracts, activityTypes] = await Promise.all([
@@ -66,6 +69,22 @@ export default function App() {
     setActiveTab("dashboard");
   };
 
+  const handleForcedPasswordChange = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setPwdErr("");
+    try {
+      await apiFetch("/api/v1/auth/change-password", {
+        method: "POST",
+        body: JSON.stringify({ current_password: curPwd, new_password: newPwd }),
+      });
+      setCurPwd("");
+      setNewPwd("");
+      setUser((prev) => (prev ? { ...prev, must_change_password: false } : null));
+    } catch (err: any) {
+      setPwdErr(err.message);
+    }
+  };
+
   const handleSyncOffline = async () => {
     const res = await syncOfflineQueue();
     setOfflineCount(getOfflineQueue().length);
@@ -82,6 +101,21 @@ export default function App() {
 
   if (!user) {
     return <LoginPage onLoginSuccess={handleLogin} />;
+  }
+
+  if (user.must_change_password) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-slate-100 p-4">
+        <form onSubmit={handleForcedPasswordChange} className="w-full max-w-md bg-white rounded-2xl border border-slate-200 p-6 space-y-4">
+          <h2 className="text-lg font-bold text-slate-900">Change Temporary Password</h2>
+          <p className="text-xs text-slate-600">For security, please set a new password (minimum 8 characters) before continuing.</p>
+          {pwdErr && <div className="p-2.5 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700">{pwdErr}</div>}
+          <input required type="password" value={curPwd} onChange={(e) => setCurPwd(e.target.value)} placeholder="Current Temporary Password" className="w-full h-11 px-3 rounded-lg border text-sm" />
+          <input required type="password" minLength={8} value={newPwd} onChange={(e) => setNewPwd(e.target.value)} placeholder="New Password (8+ characters)" className="w-full h-11 px-3 rounded-lg border text-sm" />
+          <button type="submit" className="touch-btn w-full bg-fci-700 text-white text-sm">Update Password</button>
+        </form>
+      </div>
+    );
   }
 
   return (

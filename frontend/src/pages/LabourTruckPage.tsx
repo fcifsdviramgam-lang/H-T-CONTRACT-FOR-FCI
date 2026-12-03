@@ -167,22 +167,34 @@ export const LabourManagementPage: React.FC<{ masters: MasterBundle }> = ({ mast
 export const TruckManagementPage: React.FC<{ masters: MasterBundle }> = ({ masters }) => {
   const [trucks, setTrucks] = useState<any[]>([]);
   const [trips, setTrips] = useState<any[]>([]);
+  const [ops, setOps] = useState<any[]>([]);
   const [recon, setRecon] = useState<any[]>([]);
   const [regNo, setRegNo] = useState("");
   const [driverName, setDriverName] = useState("");
   const [contractorId, setContractorId] = useState("");
+
+  // Log Truck Trip form
+  const [tripTruckId, setTripTruckId] = useState("");
+  const [tripOpId, setTripOpId] = useState("");
+  const [tripCommId, setTripCommId] = useState("");
+  const [tripSource, setTripSource] = useState("Railway Siding");
+  const [tripDest, setTripDest] = useState("Depot Godown");
+  const [tripLoaded, setTripLoaded] = useState("");
+  const [tripUnloaded, setTripUnloaded] = useState("0");
   const [msg, setMsg] = useState("");
   const [err, setErr] = useState("");
 
   const load = async () => {
-    const [t, tr, rc] = await Promise.all([
+    const [t, tr, rc, opList] = await Promise.all([
       apiFetch<any[]>("/api/v1/trucks"),
       apiFetch<any[]>("/api/v1/trucks/trips"),
       apiFetch<any[]>("/api/v1/trucks/reconciliation"),
+      apiFetch<any[]>("/api/v1/operations"),
     ]);
     setTrucks(t);
     setTrips(tr);
     setRecon(rc);
+    setOps(opList);
   };
 
   useEffect(() => {
@@ -204,6 +216,42 @@ export const TruckManagementPage: React.FC<{ masters: MasterBundle }> = ({ maste
     } catch (e: any) {
       setErr(e.message);
     }
+  };
+
+  const logTrip = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErr("");
+    try {
+      const r = await apiFetch<any>("/api/v1/trucks/trips", {
+        method: "POST",
+        body: JSON.stringify({
+          trip_date: new Date().toISOString().slice(0, 10),
+          truck_id: Number(tripTruckId),
+          operation_id: Number(tripOpId),
+          commodity_id: Number(tripCommId),
+          source_location: tripSource,
+          destination_location: tripDest,
+          bags_loaded: Number(tripLoaded || 0),
+          bags_unloaded: Number(tripUnloaded || 0),
+          status: Number(tripUnloaded || 0) >= Number(tripLoaded || 0) && Number(tripLoaded || 0) > 0 ? "TRIP_COMPLETED" : "IN_TRANSIT",
+        }),
+      });
+      setTripLoaded("");
+      setTripUnloaded("0");
+      setMsg(`Logged trip ${r.trip_number}`);
+      load();
+    } catch (e: any) {
+      setErr(e.message);
+    }
+  };
+
+  const completeTrip = async (tr: any) => {
+    await apiFetch(`/api/v1/trucks/trips/${tr.id}`, {
+      method: "PATCH",
+      body: JSON.stringify({ bags_unloaded: tr.bags_loaded, status: "TRIP_COMPLETED" }),
+    });
+    setMsg(`Trip ${tr.trip_number} marked completed.`);
+    load();
   };
 
   return (
@@ -229,23 +277,56 @@ export const TruckManagementPage: React.FC<{ masters: MasterBundle }> = ({ maste
         <button type="submit" className="touch-btn bg-fci-700 text-white text-sm">Register Truck</button>
       </form>
 
+      <form onSubmit={logTrip} className="bg-white rounded-xl border border-slate-200 p-4 space-y-3">
+        <h3 className="text-sm font-bold text-slate-800">Log Truck Trip</h3>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+          <select required value={tripTruckId} onChange={(e) => setTripTruckId(e.target.value)} className="h-10 px-2 rounded-lg border text-sm bg-white">
+            <option value="">Select Truck</option>
+            {trucks.map((t) => <option key={t.id} value={t.id}>{t.registration_number} ({t.status})</option>)}
+          </select>
+          <select required value={tripOpId} onChange={(e) => setTripOpId(e.target.value)} className="h-10 px-2 rounded-lg border text-sm bg-white">
+            <option value="">Select Operation</option>
+            {ops.map((o) => <option key={o.id} value={o.id}>{o.operation_number} ({o.operation_kind})</option>)}
+          </select>
+          <select required value={tripCommId} onChange={(e) => setTripCommId(e.target.value)} className="h-10 px-2 rounded-lg border text-sm bg-white">
+            <option value="">Select Commodity</option>
+            {masters.commodities.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+          </select>
+          <input required type="number" inputMode="numeric" min="0" value={tripLoaded} onChange={(e) => setTripLoaded(e.target.value)} placeholder="Bags Loaded" className="h-10 px-3 rounded-lg border text-sm" />
+          <input value={tripSource} onChange={(e) => setTripSource(e.target.value)} placeholder="Source" className="h-10 px-3 rounded-lg border text-sm" />
+          <input value={tripDest} onChange={(e) => setTripDest(e.target.value)} placeholder="Destination" className="h-10 px-3 rounded-lg border text-sm" />
+          <input type="number" inputMode="numeric" min="0" value={tripUnloaded} onChange={(e) => setTripUnloaded(e.target.value)} placeholder="Bags Unloaded" className="h-10 px-3 rounded-lg border text-sm" />
+          <button type="submit" className="touch-btn bg-slate-800 text-white text-sm">Save Trip</button>
+        </div>
+      </form>
+
       <div className="bg-white rounded-xl border border-slate-200 p-4">
-        <h3 className="text-sm font-bold text-slate-800 mb-2">Registered Trucks ({trucks.length}) &amp; Trips ({trips.length})</h3>
+        <h3 className="text-sm font-bold text-slate-800 mb-2">Truck Trips ({trips.length})</h3>
         <div className="overflow-x-auto">
           <table className="w-full text-xs border-collapse">
             <thead>
               <tr className="bg-slate-100 text-left">
-                <th className="p-2 border">Truck No</th>
-                <th className="p-2 border">Driver</th>
+                <th className="p-2 border">Trip No</th>
+                <th className="p-2 border">Truck</th>
+                <th className="p-2 border">Route</th>
+                <th className="p-2 border">Loaded / Unloaded</th>
                 <th className="p-2 border">Status</th>
+                <th className="p-2 border">Action</th>
               </tr>
             </thead>
             <tbody>
-              {trucks.map((t) => (
-                <tr key={t.id}>
-                  <td className="p-2 border font-semibold">{t.registration_number}</td>
-                  <td className="p-2 border">{t.driver_name || "-"}</td>
-                  <td className="p-2 border">{t.status}</td>
+              {trips.map((tr) => (
+                <tr key={tr.id}>
+                  <td className="p-2 border font-semibold">{tr.trip_number}</td>
+                  <td className="p-2 border">{tr.truck_number}</td>
+                  <td className="p-2 border">{tr.source_location} → {tr.destination_location}</td>
+                  <td className="p-2 border">{tr.bags_loaded} / {tr.bags_unloaded}</td>
+                  <td className="p-2 border">{tr.status}</td>
+                  <td className="p-2 border">
+                    {tr.status !== "TRIP_COMPLETED" && (
+                      <button onClick={() => completeTrip(tr)} className="px-2 py-1 rounded bg-emerald-700 text-white">Complete Trip</button>
+                    )}
+                  </td>
                 </tr>
               ))}
             </tbody>

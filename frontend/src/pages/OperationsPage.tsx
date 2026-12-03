@@ -216,6 +216,39 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({ kind, user, mast
     }
   };
 
+  const completeAssignment = async (row: any) => {
+    setErr("");
+    try {
+      await apiFetch(`/api/v1/operations/allocations/${row.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({ status: "COMPLETED", actual_bags: row.planned_bags }),
+      });
+      setMsg(`Assignment completed and gang ${row.gang_code} updated.`);
+      if (selectedOp) await loadSelected(selectedOp.id);
+      await loadList();
+    } catch (e: any) {
+      setErr(e.message);
+    }
+  };
+
+  const authorizeCorrection = async (tx: any) => {
+    const newBags = window.prompt(`New actual bags for ${tx.transaction_code} (current: ${tx.actual_bags}):`, String(tx.actual_bags));
+    if (!newBags) return;
+    const reason = window.prompt("Mandatory reason for authorized correction (min 5 chars):");
+    if (!reason) return;
+    setErr("");
+    try {
+      await apiFetch(`/api/v1/operations/transactions/${tx.id}/authorize-correction`, {
+        method: "POST",
+        body: JSON.stringify({ actual_bags: Number(newBags), reason }),
+      });
+      setMsg(`Authorized correction recorded on ${tx.transaction_code}.`);
+      if (selectedOp) await loadSelected(selectedOp.id);
+    } catch (e: any) {
+      setErr(e.message);
+    }
+  };
+
   const handleWorkflow = async (action: string) => {
     if (!selectedOp) return;
     try {
@@ -452,6 +485,7 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({ kind, user, mast
                       <th className="p-2 border">Actual</th>
                       <th className="p-2 border">Balance</th>
                       <th className="p-2 border">Status</th>
+                      <th className="p-2 border">Action</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -468,6 +502,11 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({ kind, user, mast
                           <span className={`px-2 py-0.5 rounded-full font-semibold ${
                             r.status === "COMPLETED" ? "bg-emerald-100 text-emerald-800" : r.status === "IN_PROGRESS" ? "bg-amber-100 text-amber-800" : "bg-slate-200 text-slate-700"
                           }`}>{r.status}</span>
+                        </td>
+                        <td className="p-2 border">
+                          {r.status !== "COMPLETED" && (
+                            <button onClick={() => completeAssignment(r)} className="px-2 py-1 rounded bg-emerald-700 text-white font-medium">Complete</button>
+                          )}
                         </td>
                       </tr>
                     ))}
@@ -492,6 +531,7 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({ kind, user, mast
                     <th className="p-2 border">Bags</th>
                     <th className="p-2 border">Physical?</th>
                     <th className="p-2 border">Status</th>
+                    {user.role === "ADMIN" && <th className="p-2 border">Admin Action</th>}
                   </tr>
                 </thead>
                 <tbody>
@@ -505,6 +545,11 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({ kind, user, mast
                       <td className="p-2 border font-semibold">{tx.actual_bags}</td>
                       <td className="p-2 border">{tx.is_physical_stock_event ? "Yes" : "No (Activity Only)"}</td>
                       <td className="p-2 border">{tx.approval_status}</td>
+                      {user.role === "ADMIN" && (
+                        <td className="p-2 border">
+                          <button onClick={() => authorizeCorrection(tx)} className="px-2 py-1 rounded bg-amber-600 text-white">Revise</button>
+                        </td>
+                      )}
                     </tr>
                   ))}
                 </tbody>

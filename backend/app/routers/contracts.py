@@ -155,6 +155,8 @@ def revise_contract_rate(
     rate = db.query(ContractRate).filter(ContractRate.id == rate_id).first()
     if not rate:
         raise HTTPException(status_code=404, detail="Contract rate not found.")
+    if payload.effective_from <= rate.effective_from:
+        raise HTTPException(status_code=400, detail=f"Revision effective_from ({payload.effective_from}) must be strictly after existing rate effective_from ({rate.effective_from}).")
 
     new_eff = compute_effective_rate(payload.new_base_rate, rate.rate_mode, payload.sor_percent_adjustment)
     prev_rate = rate.effective_rate

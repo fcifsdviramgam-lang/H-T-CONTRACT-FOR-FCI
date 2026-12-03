@@ -162,6 +162,41 @@ export const BillManagementPage: React.FC<{ masters: MasterBundle }> = ({ master
     }
   };
 
+  const transitionBill = async (id: number, status: string) => {
+    setErr("");
+    try {
+      await apiFetch(`/api/v1/bills/${id}/status`, { method: "POST", body: JSON.stringify({ status }) });
+      setMsg(`Bill status updated to ${status}`);
+      load();
+    } catch (e: any) {
+      setErr(e.message);
+    }
+  };
+
+  const recordPayment = async (b: any) => {
+    const remaining = (Number(b.net_payable_amount) - Number(b.paid_amount)).toFixed(2);
+    const amount = window.prompt(`Enter payment amount (INR) for ${b.bill_number} (Remaining: ₹${remaining}):`, remaining);
+    if (!amount) return;
+    const ref = window.prompt("Enter payment reference / UTR number:");
+    if (!ref) return;
+    setErr("");
+    try {
+      await apiFetch(`/api/v1/bills/${b.id}/payments`, {
+        method: "POST",
+        body: JSON.stringify({
+          payment_date: new Date().toISOString().slice(0, 10),
+          amount,
+          payment_reference: ref,
+          payment_mode: "NEFT/RTGS",
+        }),
+      });
+      setMsg(`Recorded payment of ₹${amount} on ${b.bill_number}`);
+      load();
+    } catch (e: any) {
+      setErr(e.message);
+    }
+  };
+
   return (
     <div className="space-y-5">
       {msg && <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-sm text-emerald-800">{msg}</div>}
@@ -209,8 +244,9 @@ export const BillManagementPage: React.FC<{ masters: MasterBundle }> = ({ master
               <th className="p-2 border">Gross</th>
               <th className="p-2 border">GST / TDS</th>
               <th className="p-2 border">Net Payable</th>
+              <th className="p-2 border">Paid</th>
               <th className="p-2 border">Status</th>
-              <th className="p-2 border">Exports</th>
+              <th className="p-2 border">Actions &amp; Exports</th>
             </tr>
           </thead>
           <tbody>
@@ -222,8 +258,15 @@ export const BillManagementPage: React.FC<{ masters: MasterBundle }> = ({ master
                 <td className="p-2 border">₹{b.gross_amount}</td>
                 <td className="p-2 border">+₹{b.gst_amount} / -₹{b.tds_amount}</td>
                 <td className="p-2 border font-bold">₹{b.net_payable_amount}</td>
+                <td className="p-2 border">₹{b.paid_amount}</td>
                 <td className="p-2 border">{b.status}</td>
-                <td className="p-2 border flex gap-1.5">
+                <td className="p-2 border flex flex-wrap gap-1.5">
+                  {b.status === "DRAFT" && (
+                    <button onClick={() => transitionBill(b.id, "APPROVED")} className="px-2 py-1 rounded bg-emerald-700 text-white">Approve</button>
+                  )}
+                  {(b.status === "APPROVED" || b.status === "SUBMITTED_FOR_PAYMENT" || b.status === "PARTIALLY_PAID") && (
+                    <button onClick={() => recordPayment(b)} className="px-2 py-1 rounded bg-sky-700 text-white">Pay</button>
+                  )}
                   <button onClick={() => downloadFile(`/api/v1/bills/${b.id}/export/pdf`, `${b.bill_number}.pdf`)} className="px-2 py-1 rounded bg-slate-800 text-white">PDF</button>
                   <button onClick={() => downloadFile(`/api/v1/bills/${b.id}/export/excel`, `${b.bill_number}.xlsx`)} className="px-2 py-1 rounded bg-slate-200 text-slate-800">Excel</button>
                   <button onClick={() => window.print()} className="px-2 py-1 rounded border"><Printer className="w-3 h-3" /></button>

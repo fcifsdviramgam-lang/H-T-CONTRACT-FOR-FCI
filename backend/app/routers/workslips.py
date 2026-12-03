@@ -135,15 +135,19 @@ def generate_workslip(
     if not txns:
         raise HTTPException(status_code=400, detail="No verified/approved handling transactions found for selection.")
 
-    # Check duplicate inclusion & composite double-billing protection
+    # Check duplicate inclusion & composite double-billing protection scoped per (operation_id, wagon_id)
     eligible_entries = []
-    present_composite_excludes = set()
+    composite_excludes_by_scope: dict[tuple[int, int | None], set[str]] = {}
     for t in txns:
+        if t.operation and t.operation.contract_id != contract.id:
+            continue
         if t.activity_type and t.activity_type.is_composite:
-            for exc in (t.activity_type.excludes_activity_codes or []):
-                present_composite_excludes.add(exc)
+            scope = (t.operation_id, t.wagon_id)
+            composite_excludes_by_scope.setdefault(scope, set()).update(t.activity_type.excludes_activity_codes or [])
 
     for t in txns:
+        if t.operation and t.operation.contract_id != contract.id:
+            continue
         rem = _remaining_eligible_bags(db, t)
         if rem <= 0:
             if payload.transaction_ids and t.id in payload.transaction_ids:
@@ -167,7 +171,7 @@ def generate_workslip(
             # Activity is not separately billable under this contract
             continue
 
-        if t.activity_type and t.activity_type.code in present_composite_excludes and not rate.allow_with_composite:
+        if t.activity_type and t.activity_type.code in composite_excludes_by_scope.get((t.operation_id, t.wagon_id), set()) and not rate.allow_with_composite:
             # Prevent double billing of composite + individual sub-activity
             continue
 

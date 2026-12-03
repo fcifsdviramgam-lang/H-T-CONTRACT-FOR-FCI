@@ -3,6 +3,7 @@ services:
     name: h-and-t-contract-fci
     runtime: docker
     plan: free
+    region: singapore
     healthCheckPath: /health
     envVars:
       - key: DATABASE_URL
@@ -18,10 +19,13 @@ services:
       - key: DEFAULT_ADMIN_USERNAME
         value: admin
       - key: DEFAULT_ADMIN_PASSWORD
-        sync: false
+        generateValue: true
 
 databases:
   - name: fci-ht-postgres
     plan: free
+    region: singapore
+    postgresMajorVersion: "16"
+    ipAllowList: []
     databaseName: fci_ht_db
     user: fci_ht_user

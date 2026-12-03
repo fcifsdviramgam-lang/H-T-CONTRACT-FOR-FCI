@@ -97,6 +97,8 @@ def generate_bill(
         raise HTTPException(status_code=404, detail="One or more selected workslips were not found.")
 
     for ws in workslips:
+        if ws.contractor_id != payload.contractor_id or ws.contract_id != payload.contract_id:
+            raise HTTPException(status_code=400, detail=f"Workslip {ws.workslip_number} does not belong to the selected contractor/contract.")
         if ws.status != "APPROVED":
             raise HTTPException(
                 status_code=400,
@@ -264,6 +266,11 @@ def record_payment(
     bill = db.query(Bill).filter(Bill.id == bill_id).first()
     if not bill:
         raise HTTPException(status_code=404, detail="Bill not found.")
+    if bill.status in ("DRAFT", "UNDER_VERIFICATION", "RETURNED", "CANCELLED"):
+        raise HTTPException(status_code=400, detail=f"Cannot record payment on bill with status '{bill.status}'. Approve bill first.")
+    remaining = Decimal(str(bill.net_payable_amount)) - Decimal(str(bill.paid_amount))
+    if payload.amount > remaining:
+        raise HTTPException(status_code=400, detail=f"Payment amount ({payload.amount}) exceeds remaining payable balance ({remaining}).")
     p = Payment(
         bill_id=bill.id,
         payment_date=payload.payment_date,

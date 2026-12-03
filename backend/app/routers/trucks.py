@@ -186,6 +186,8 @@ def update_truck_trip(trip_id: int, payload: TruckTripUpdate, request: Request, 
     trip = db.query(TruckTrip).filter(TruckTrip.id == trip_id).first()
     if not trip:
         raise HTTPException(status_code=404, detail="Truck trip not found.")
+    if trip.operation:
+        enforce_depot_access(current_user, trip.operation.depot_id)
 
     if payload.bags_loaded is not None:
         trip.bags_loaded = payload.bags_loaded
@@ -198,6 +200,8 @@ def update_truck_trip(trip_id: int, payload: TruckTripUpdate, request: Request, 
         trip.tare_weight_mt = payload.tare_weight_mt
     if payload.net_weight_mt is not None:
         trip.net_weight_mt = payload.net_weight_mt
+    elif trip.gross_weight_mt is not None and trip.tare_weight_mt is not None:
+        trip.net_weight_mt = max(Decimal("0.0000"), Decimal(str(trip.gross_weight_mt)) - Decimal(str(trip.tare_weight_mt)))
     if payload.status is not None:
         trip.status = payload.status.upper()
         if trip.truck:
@@ -207,8 +211,13 @@ def update_truck_trip(trip_id: int, payload: TruckTripUpdate, request: Request, 
     if payload.remarks is not None:
         trip.remarks = payload.remarks
 
+    db.flush()
+    if trip.wagon_id:
+        w = db.query(RailwayWagon).filter(RailwayWagon.id == trip.wagon_id).first()
+        if w:
+            reconcile_wagon(db, w)
     db.commit()
-    return {"id": trip.id, "trip_number": trip.trip_number, "balance_bags": trip.balance_bags, "status": trip.status}
+    return {"id": trip.id, "trip_number": trip.trip_number, "balance_bags": trip.balance_bags, "net_weight_mt": str(trip.net_weight_mt) if trip.net_weight_mt is not None else None, "status": trip.status}
 
 
 @router.get("/reconciliation")

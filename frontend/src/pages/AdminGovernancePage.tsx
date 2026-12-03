@@ -48,6 +48,21 @@ export const UserManagementPage: React.FC<{ masters: MasterBundle }> = ({ master
     load();
   };
 
+  const resetPassword = async (u: any) => {
+    const pw = window.prompt(`Enter new temporary password (8+ chars) for ${u.username}:`);
+    if (!pw) return;
+    setErr("");
+    try {
+      await apiFetch(`/api/v1/users/${u.id}/reset-password`, {
+        method: "POST",
+        body: JSON.stringify({ new_temporary_password: pw, must_change_password: true }),
+      });
+      setMsg(`Password reset for ${u.username}.`);
+    } catch (e: any) {
+      setErr(e.message);
+    }
+  };
+
   return (
     <div className="space-y-5">
       {msg && <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-sm text-emerald-800">{msg}</div>}
@@ -75,7 +90,7 @@ export const UserManagementPage: React.FC<{ masters: MasterBundle }> = ({ master
               <th className="p-2 border">Name</th>
               <th className="p-2 border">Role</th>
               <th className="p-2 border">Status</th>
-              <th className="p-2 border">Action</th>
+              <th className="p-2 border">Actions</th>
             </tr>
           </thead>
           <tbody>
@@ -85,10 +100,11 @@ export const UserManagementPage: React.FC<{ masters: MasterBundle }> = ({ master
                 <td className="p-2 border">{u.full_name}</td>
                 <td className="p-2 border">{u.role}</td>
                 <td className="p-2 border">{u.status}</td>
-                <td className="p-2 border">
+                <td className="p-2 border flex gap-1.5">
                   <button onClick={() => toggleStatus(u)} className="px-2.5 py-1 rounded bg-slate-800 text-white">
                     {u.status === "ACTIVE" ? "Suspend" : "Activate"}
                   </button>
+                  <button onClick={() => resetPassword(u)} className="px-2.5 py-1 rounded bg-amber-600 text-white">Reset Password</button>
                 </td>
               </tr>
             ))}
@@ -221,56 +237,67 @@ export const AuditTrailPage: React.FC = () => {
 export const SettingsPage: React.FC<{ masters: MasterBundle; onRefreshMasters: () => void }> = ({ masters, onRefreshMasters }) => {
   const [depotCode, setDepotCode] = useState("");
   const [depotName, setDepotName] = useState("");
+  const [sidingCode, setSidingCode] = useState("");
+  const [sidingName, setSidingName] = useState("");
+  const [stationName, setStationName] = useState("");
+  const [godownDepotId, setGodownDepotId] = useState("");
+  const [godownNo, setGodownNo] = useState("");
   const [ctrCode, setCtrCode] = useState("");
   const [ctrName, setCtrName] = useState("");
   const [commCode, setCommCode] = useState("");
   const [commName, setCommName] = useState("");
   const [msg, setMsg] = useState("");
+  const [err, setErr] = useState("");
 
-  const addDepot = async (e: React.FormEvent) => {
-    e.preventDefault();
-    await apiFetch("/api/v1/masters/depots", { method: "POST", body: JSON.stringify({ code: depotCode, name: depotName }) });
-    setDepotCode("");
-    setDepotName("");
-    setMsg("Depot added.");
-    onRefreshMasters();
-  };
-
-  const addContractor = async (e: React.FormEvent) => {
-    e.preventDefault();
-    await apiFetch("/api/v1/masters/contractors", { method: "POST", body: JSON.stringify({ code: ctrCode, name: ctrName }) });
-    setCtrCode("");
-    setCtrName("");
-    setMsg("Contractor added.");
-    onRefreshMasters();
-  };
-
-  const addCommodity = async (e: React.FormEvent) => {
-    e.preventDefault();
-    await apiFetch("/api/v1/masters/commodities", { method: "POST", body: JSON.stringify({ code: commCode, name: commName }) });
-    setCommCode("");
-    setCommName("");
-    setMsg("Commodity added.");
-    onRefreshMasters();
+  const run = async (fn: () => Promise<void>, okMsg: string) => {
+    setErr("");
+    try {
+      await fn();
+      setMsg(okMsg);
+      onRefreshMasters();
+    } catch (e: any) {
+      setErr(e.message);
+    }
   };
 
   return (
     <div className="space-y-5">
       {msg && <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-sm text-emerald-800">{msg}</div>}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-        <form onSubmit={addDepot} className="bg-white rounded-xl border border-slate-200 p-4 space-y-2">
+      {err && <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-sm text-red-700">{err}</div>}
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+        <form onSubmit={(e) => { e.preventDefault(); run(async () => { await apiFetch("/api/v1/masters/depots", { method: "POST", body: JSON.stringify({ code: depotCode, name: depotName }) }); setDepotCode(""); setDepotName(""); }, "Depot added."); }} className="bg-white rounded-xl border border-slate-200 p-4 space-y-2">
           <h4 className="text-sm font-bold">Add Depot ({masters.depots.length})</h4>
           <input required value={depotCode} onChange={(e) => setDepotCode(e.target.value)} placeholder="Depot Code" className="w-full h-10 px-3 rounded-lg border text-sm" />
           <input required value={depotName} onChange={(e) => setDepotName(e.target.value)} placeholder="Depot Name" className="w-full h-10 px-3 rounded-lg border text-sm" />
           <button type="submit" className="touch-btn w-full bg-fci-700 text-white text-sm">Save Depot</button>
         </form>
-        <form onSubmit={addContractor} className="bg-white rounded-xl border border-slate-200 p-4 space-y-2">
+
+        <form onSubmit={(e) => { e.preventDefault(); run(async () => { await apiFetch("/api/v1/masters/sidings", { method: "POST", body: JSON.stringify({ code: sidingCode, name: sidingName, station_name: stationName }) }); setSidingCode(""); setSidingName(""); setStationName(""); }, "Railway siding added."); }} className="bg-white rounded-xl border border-slate-200 p-4 space-y-2">
+          <h4 className="text-sm font-bold">Add Railway Siding ({masters.sidings.length})</h4>
+          <input required value={sidingCode} onChange={(e) => setSidingCode(e.target.value)} placeholder="Siding Code" className="w-full h-10 px-3 rounded-lg border text-sm" />
+          <input required value={sidingName} onChange={(e) => setSidingName(e.target.value)} placeholder="Goods Shed / Siding Name" className="w-full h-10 px-3 rounded-lg border text-sm" />
+          <input required value={stationName} onChange={(e) => setStationName(e.target.value)} placeholder="Railway Station Name" className="w-full h-10 px-3 rounded-lg border text-sm" />
+          <button type="submit" className="touch-btn w-full bg-fci-700 text-white text-sm">Save Siding</button>
+        </form>
+
+        <form onSubmit={(e) => { e.preventDefault(); run(async () => { await apiFetch("/api/v1/masters/godowns", { method: "POST", body: JSON.stringify({ depot_id: Number(godownDepotId), godown_number: godownNo }) }); setGodownNo(""); }, "Godown added."); }} className="bg-white rounded-xl border border-slate-200 p-4 space-y-2">
+          <h4 className="text-sm font-bold">Add Godown ({masters.godowns.length})</h4>
+          <select required value={godownDepotId} onChange={(e) => setGodownDepotId(e.target.value)} className="w-full h-10 px-3 rounded-lg border text-sm bg-white">
+            <option value="">Select Depot</option>
+            {masters.depots.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+          </select>
+          <input required value={godownNo} onChange={(e) => setGodownNo(e.target.value)} placeholder="Godown Number (e.g. G-01)" className="w-full h-10 px-3 rounded-lg border text-sm" />
+          <button type="submit" className="touch-btn w-full bg-fci-700 text-white text-sm">Save Godown</button>
+        </form>
+
+        <form onSubmit={(e) => { e.preventDefault(); run(async () => { await apiFetch("/api/v1/masters/contractors", { method: "POST", body: JSON.stringify({ code: ctrCode, name: ctrName }) }); setCtrCode(""); setCtrName(""); }, "Contractor added."); }} className="bg-white rounded-xl border border-slate-200 p-4 space-y-2">
           <h4 className="text-sm font-bold">Add Contractor ({masters.contractors.length})</h4>
           <input required value={ctrCode} onChange={(e) => setCtrCode(e.target.value)} placeholder="Contractor Code" className="w-full h-10 px-3 rounded-lg border text-sm" />
           <input required value={ctrName} onChange={(e) => setCtrName(e.target.value)} placeholder="Contractor Name" className="w-full h-10 px-3 rounded-lg border text-sm" />
           <button type="submit" className="touch-btn w-full bg-fci-700 text-white text-sm">Save Contractor</button>
         </form>
-        <form onSubmit={addCommodity} className="bg-white rounded-xl border border-slate-200 p-4 space-y-2">
+
+        <form onSubmit={(e) => { e.preventDefault(); run(async () => { await apiFetch("/api/v1/masters/commodities", { method: "POST", body: JSON.stringify({ code: commCode, name: commName }) }); setCommCode(""); setCommName(""); }, "Commodity added."); }} className="bg-white rounded-xl border border-slate-200 p-4 space-y-2">
           <h4 className="text-sm font-bold">Add Commodity ({masters.commodities.length})</h4>
           <input required value={commCode} onChange={(e) => setCommCode(e.target.value)} placeholder="Commodity Code" className="w-full h-10 px-3 rounded-lg border text-sm" />
           <input required value={commName} onChange={(e) => setCommName(e.target.value)} placeholder="Commodity Name" className="w-full h-10 px-3 rounded-lg border text-sm" />
