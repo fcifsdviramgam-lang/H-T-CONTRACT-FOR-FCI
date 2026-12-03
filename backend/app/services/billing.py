@@ -43,7 +43,7 @@ def calculate_line_amount(
     """
     Returns (billable_quantity, calculated_amount) using strictly Decimal arithmetic.
     Supported units:
-      PER_BAG, PER_100_BAGS, PER_1000_BAGS, PER_QUINTAL, PER_MT,
+      PER_BAG, PER_100_BAGS, PER_1000_BAGS, PER_QUINTAL, PER_MT, PER_10_MT,
       PER_TRUCK, PER_TRIP, PER_MT_KM, PER_WAGON, CUSTOM
     """
     d_bags = Decimal(str(bags))
@@ -66,10 +66,13 @@ def calculate_line_amount(
     elif unit == "PER_MT":
         qty = d_wt
         raw = qty * d_rate
+    elif unit == "PER_10_MT":
+        qty = d_wt / Decimal("10")
+        raw = qty * d_rate
     elif unit == "PER_MT_KM":
         dist = Decimal(str(distance_km or Decimal("0")))
-        qty = d_wt
-        raw = d_wt * dist * d_rate
+        qty = d_wt * dist
+        raw = qty * d_rate
     elif unit in ("PER_TRUCK", "PER_TRIP", "PER_WAGON", "CUSTOM"):
         qty = Decimal(str(count_units))
         raw = qty * d_rate

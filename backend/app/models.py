@@ -210,7 +210,7 @@ class ContractRate(Base):
     schedule_item_number = Column(String(50), nullable=False)
     description = Column(Text, nullable=False)
     unit_of_measurement = Column(String(40), nullable=False)
-    # Supported units: PER_BAG, PER_100_BAGS, PER_1000_BAGS, PER_QUINTAL, PER_MT, PER_TRUCK, PER_TRIP, PER_MT_KM, PER_WAGON, CUSTOM
+    # Supported units: PER_BAG, PER_100_BAGS, PER_1000_BAGS, PER_QUINTAL, PER_MT, PER_10_MT, PER_TRUCK, PER_TRIP, PER_MT_KM, PER_WAGON, CUSTOM
     rate_mode = Column(String(20), nullable=False, default="FIXED")  # FIXED, SOR_PERCENT
     base_rate = Column(Numeric(14, 4), nullable=False)
     sor_percent_adjustment = Column(Numeric(8, 4), default=Decimal("0.0000"), nullable=False)

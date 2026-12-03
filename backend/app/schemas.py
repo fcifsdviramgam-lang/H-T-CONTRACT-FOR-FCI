@@ -52,7 +52,7 @@ class ValidatedModel(BaseModel):
         if adjustment is not None and adjustment < (-100 if rate_mode != "SOR_OF_PERCENT" else 0):
             raise ValueError("Rate percentage cannot produce a negative effective rate.")
         unit = getattr(self, "unit_of_measurement", None)
-        if unit is not None and unit not in {"PER_BAG", "PER_100_BAGS", "PER_1000_BAGS", "PER_QUINTAL", "PER_MT", "PER_TRUCK", "PER_TRIP", "PER_MT_KM", "PER_WAGON", "CUSTOM"}:
+        if unit is not None and unit not in {"PER_BAG", "PER_100_BAGS", "PER_1000_BAGS", "PER_QUINTAL", "PER_MT", "PER_10_MT", "PER_TRUCK", "PER_TRIP", "PER_MT_KM", "PER_WAGON", "CUSTOM"}:
             raise ValueError("Unsupported billing unit.")
         rounding = getattr(self, "rounding_rule", None)
         if rounding is not None and rounding not in {"NEAREST_PAISA", "NEAREST_RUPEE", "FLOOR_RUPEE"}:

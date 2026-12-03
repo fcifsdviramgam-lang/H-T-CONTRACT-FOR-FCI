@@ -397,7 +397,7 @@ export const ContractRatePage: React.FC<{ masters: MasterBundle; onRefreshMaster
               <input required value={schedItem} onChange={(e) => setSchedItem(e.target.value)} placeholder="Sch. Item #" className="h-10 px-2 rounded-lg border text-xs" />
               <input required value={desc} onChange={(e) => setDesc(e.target.value)} placeholder="Description" className="h-10 px-2 rounded-lg border text-xs" />
               <select value={unit} onChange={(e) => setUnit(e.target.value)} className="h-10 px-2 rounded-lg border text-xs bg-white">
-                {["PER_BAG", "PER_100_BAGS", "PER_1000_BAGS", "PER_QUINTAL", "PER_MT", "PER_TRUCK", "PER_TRIP", "PER_MT_KM", "PER_WAGON"].map((u) => <option key={u} value={u}>{u}</option>)}
+                {["PER_BAG", "PER_100_BAGS", "PER_1000_BAGS", "PER_QUINTAL", "PER_MT", "PER_10_MT", "PER_TRUCK", "PER_TRIP", "PER_MT_KM", "PER_WAGON"].map((u) => <option key={u} value={u}>{u}</option>)}
               </select>
               <select value={rateMode} onChange={(e) => setRateMode(e.target.value)} className="h-10 px-2 rounded-lg border text-xs bg-white">
                 <option value="FIXED">Fixed Rate</option>

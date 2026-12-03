@@ -59,6 +59,7 @@ def test_distance_rates_preserve_each_movement_distance(client, seeded_env, db_s
     response = client.post('/api/v1/workslips/generate', headers=env['admin_headers'], json=slip_payload(env, op))
     assert response.status_code == 201, response.text
     assert Decimal(response.json()['total_amount']) == Decimal('1250')  # 50 MT * 5 km + 100 MT * 10 km
+    assert sum(Decimal(item['quantity']) for item in response.json()['items'])==Decimal('1250')
 
 
 def test_bill_cannot_claim_a_different_depot(client, seeded_env, db_session):
