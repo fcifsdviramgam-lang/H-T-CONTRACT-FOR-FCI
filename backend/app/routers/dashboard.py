@@ -41,7 +41,7 @@ def dashboard_summary(
     is_admin = bool(current_user.role and current_user.role.code == "ADMIN")
 
     has_op_filter = any([
-        allowed_depots is not None and len(allowed_depots) > 0,
+        allowed_depots is not None,
         depot_id is not None,
         railway_siding_id is not None,
         contractor_id is not None,
@@ -52,7 +52,7 @@ def dashboard_summary(
     ])
 
     op_q = db.query(Operation)
-    if allowed_depots is not None and len(allowed_depots) > 0:
+    if allowed_depots is not None:
         op_q = op_q.filter(Operation.depot_id.in_(allowed_depots))
     if depot_id:
         op_q = op_q.filter(Operation.depot_id == depot_id)
@@ -102,9 +102,22 @@ def dashboard_summary(
         trip_q = trip_q.filter(TruckTrip.operation_id.in_(op_ids)) if op_ids else trip_q.filter(TruckTrip.id == -1)
     completed_trips = trip_q.count()
 
-    available_gangs = db.query(LabourGang).filter(LabourGang.is_active == True, LabourGang.availability_status == "AVAILABLE").count()
-    engaged_gangs = db.query(LabourGang).filter(LabourGang.is_active == True, LabourGang.availability_status.in_(["ENGAGED", "SPLIT"])).count()
-    today_attendance = db.query(LabourAttendance).filter(LabourAttendance.attendance_date == day, LabourAttendance.status.in_(["PRESENT", "HALF_DAY"])).count()
+    gangs = db.query(LabourGang).filter(LabourGang.is_active.is_(True))
+    attendance = db.query(LabourAttendance).filter(LabourAttendance.attendance_date == day,
+                                                   LabourAttendance.status.in_(["PRESENT", "HALF_DAY"]))
+    if allowed_depots is not None:
+        gangs = gangs.filter(LabourGang.assigned_depot_id.in_(allowed_depots) | LabourGang.assigned_depot_id.is_(None))
+        attendance = attendance.join(LabourGang, LabourAttendance.gang_id == LabourGang.id).filter(
+            LabourGang.assigned_depot_id.in_(allowed_depots))
+    if depot_id:
+        gangs = gangs.filter(LabourGang.assigned_depot_id == depot_id)
+        attendance = (attendance.join(LabourGang, LabourAttendance.gang_id == LabourGang.id)
+                      if allowed_depots is None else attendance).filter(LabourGang.assigned_depot_id == depot_id)
+    available_gangs = gangs.filter(LabourGang.availability_status == "AVAILABLE").count()
+    engaged_gangs = gangs.filter(LabourGang.availability_status.in_(["ENGAGED", "SPLIT"])).count()
+    today_attendance = attendance.count()
+    if allowed_depots == []:
+        trucks_available = trucks_loading = trucks_unloading = available_gangs = engaged_gangs = 0
 
     ht_q = db.query(HandlingTransaction).filter(HandlingTransaction.approval_status.in_(["PENDING", "SUBMITTED"]))
     if has_op_filter:
@@ -170,20 +183,31 @@ def dashboard_drilldown(metric: str, current_user: User = Depends(get_current_us
     if metric in ("pending_workslips", "pending_contractor_bills") and not is_admin:
         raise HTTPException(status_code=403, detail="Administrator authorization required.")
 
+    allowed = get_allowed_depot_ids(current_user)
+    if allowed == []:
+        return []
+    wagons = db.query(RailwayWagon)
+    approvals = db.query(HandlingTransaction)
+    gangs = db.query(LabourGang).filter(LabourGang.is_active.is_(True))
+    if allowed is not None:
+        wagons = wagons.join(Operation, RailwayWagon.operation_id == Operation.id).filter(Operation.depot_id.in_(allowed))
+        approvals = approvals.filter(HandlingTransaction.depot_id.in_(allowed))
+        gangs = gangs.filter(LabourGang.assigned_depot_id.in_(allowed) | LabourGang.assigned_depot_id.is_(None))
+
     if metric == "pending_wagons":
-        rows = db.query(RailwayWagon).filter(RailwayWagon.status.notin_(["UNLOADING_COMPLETED", "LOADING_COMPLETED", "VERIFIED"])).all()
+        rows = wagons.filter(RailwayWagon.status.notin_(["UNLOADING_COMPLETED", "LOADING_COMPLETED", "VERIFIED"])).all()
         return [{"id": w.id, "wagon_number": w.wagon_number, "expected_bags": w.expected_bags, "actual_bags": w.actual_bags, "balance_bags": w.balance_bags, "status": w.status} for w in rows]
     if metric == "completed_wagons":
-        rows = db.query(RailwayWagon).filter(RailwayWagon.status.in_(["UNLOADING_COMPLETED", "LOADING_COMPLETED", "VERIFIED"])).all()
+        rows = wagons.filter(RailwayWagon.status.in_(["UNLOADING_COMPLETED", "LOADING_COMPLETED", "VERIFIED"])).all()
         return [{"id": w.id, "wagon_number": w.wagon_number, "expected_bags": w.expected_bags, "actual_bags": w.actual_bags, "status": w.status} for w in rows]
     if metric == "pending_operational_approvals":
-        rows = db.query(HandlingTransaction).filter(HandlingTransaction.approval_status.in_(["PENDING", "SUBMITTED"])).all()
+        rows = approvals.filter(HandlingTransaction.approval_status.in_(["PENDING", "SUBMITTED"])).all()
         return [{"id": t.id, "transaction_code": t.transaction_code, "date": t.transaction_date.isoformat(), "actual_bags": t.actual_bags, "status": t.approval_status} for t in rows]
     if metric == "available_labour_gangs":
-        rows = db.query(LabourGang).filter(LabourGang.is_active == True, LabourGang.availability_status == "AVAILABLE").all()
+        rows = gangs.filter(LabourGang.availability_status == "AVAILABLE").all()
         return [{"id": g.id, "gang_code": g.gang_code, "gang_name": g.gang_name, "labour_count": g.total_labour_count} for g in rows]
     if metric == "engaged_labour_gangs":
-        rows = db.query(LabourGang).filter(LabourGang.is_active == True, LabourGang.availability_status.in_(["ENGAGED", "SPLIT"])).all()
+        rows = gangs.filter(LabourGang.availability_status.in_(["ENGAGED", "SPLIT"])).all()
         return [{"id": g.id, "gang_code": g.gang_code, "gang_name": g.gang_name, "status": g.availability_status} for g in rows]
     if metric == "pending_workslips":
         rows = db.query(Workslip).filter(Workslip.status.in_(["DRAFT", "SUBMITTED", "UNDER_VERIFICATION", "RETURNED"])).all()
@@ -193,5 +217,5 @@ def dashboard_drilldown(metric: str, current_user: User = Depends(get_current_us
         return [{"id": b.id, "bill_number": b.bill_number, "date": b.bill_date.isoformat(), "net_payable": str(b.net_payable_amount), "status": b.status} for b in rows]
     if metric == "trucks_available":
         rows = db.query(Truck).filter(Truck.is_active == True, Truck.status == "AVAILABLE").all()
-        return [{"id": t.id, "registration_number": t.registration_number, "driver_name": t.driver_name, "status": t.status} for t in rows]
+        return [{"id": t.id, "registration_number": t.registration_number, "driver_name": t.driver_name if is_admin else None, "status": t.status} for t in rows]
     raise HTTPException(status_code=404, detail=f"Unknown drilldown metric '{metric}'.")

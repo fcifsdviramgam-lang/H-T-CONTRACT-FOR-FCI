@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 from app.database import get_db
 from app.models import Contractor, Truck, TruckTrip, RailwayWagon, Operation, User
 from app.schemas import TruckCreate, TruckTripCreate, TruckTripUpdate
-from app.security import get_current_user, enforce_depot_access, get_client_ip, require_admin
+from app.security import get_current_user, get_allowed_depot_ids, enforce_depot_access, get_client_ip, require_admin
 from app.services.audit import write_audit_log
 from app.services.reconciliation import reconcile_wagon
 
@@ -210,6 +210,9 @@ async def import_truck_excel(
 @router.get("/trips")
 def list_trips(operation_id: int | None = None, truck_id: int | None = None, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     q = db.query(TruckTrip)
+    allowed = get_allowed_depot_ids(current_user)
+    if allowed is not None:
+        q = q.join(Operation, TruckTrip.operation_id == Operation.id).filter(Operation.depot_id.in_(allowed))
     if operation_id:
         q = q.filter(TruckTrip.operation_id == operation_id)
     if truck_id:
@@ -361,6 +364,9 @@ def update_truck_trip(trip_id: int, payload: TruckTripUpdate, request: Request, 
 @router.get("/reconciliation")
 def truck_wagon_reconciliation(operation_id: int | None = None, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     q = db.query(RailwayWagon)
+    allowed = get_allowed_depot_ids(current_user)
+    if allowed is not None:
+        q = q.join(Operation, RailwayWagon.operation_id == Operation.id).filter(Operation.depot_id.in_(allowed))
     if operation_id:
         q = q.filter(RailwayWagon.operation_id == operation_id)
     wagons = q.all()

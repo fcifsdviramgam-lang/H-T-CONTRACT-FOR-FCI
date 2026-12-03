@@ -1,11 +1,21 @@
 import { ReceiptWagonAssignment } from "../components/ReceiptWagonAssignment";
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Plus, Repeat, CheckCircle2, Activity } from "lucide-react";
 import { apiFetch } from "../services/api";
 import { getLastQuickSelection, saveLastQuickSelection } from "../services/offlineQueue";
 import { AuthUser, Language, MasterBundle } from "../types";
 import { t } from "../i18n/translations";
 import { WagonExcelImport } from "../components/WagonExcelImport";
+
+const detailInput = "block w-full h-10 px-2 rounded-lg border border-slate-300 text-sm bg-white";
+const istTime = new Intl.DateTimeFormat("en-IN", {
+  timeZone: "Asia/Kolkata", day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit",
+});
+function displayIst(value: string | null | undefined) {
+  if (!value) return "—";
+  const timestamp = new Date(/[zZ]|[+-]\d{2}:\d{2}$/.test(value) ? value : value + "Z");
+  return Number.isFinite(timestamp.getTime()) ? istTime.format(timestamp) : "—";
+}
 
 interface OperationsPageProps {
   kind: "RECEIPT" | "ISSUE";
@@ -54,7 +64,9 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({ kind, user, mast
   const [txnSource, setTxnSource] = useState(kind === "RECEIPT" ? "Wagon" : "Godown");
   const [txnDest, setTxnDest] = useState(kind === "RECEIPT" ? "Truck / Platform" : "Wagon / Truck");
   const [txnBags, setTxnBags] = useState("");
-  const [recordPhysical, setRecordPhysical] = useState(true);
+  const [recordPhysical, setRecordPhysical] = useState(false);
+  const [savingHandling, setSavingHandling] = useState(false);
+  const handlingPending = useRef(false);
 
   // Gang Allocation Workbench (Multi-Wagon / Multi-Truck)
   const [allocGangId, setAllocGangId] = useState("");
@@ -81,6 +93,7 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({ kind, user, mast
       apiFetch<any[]>(`/api/v1/operations/${opId}/transactions`),
       apiFetch<any[]>(`/api/v1/operations/${opId}/live-monitor`),
     ]);
+    if (selectedOp?.id !== detail.id) setRecordPhysical(false);
     setSelectedOp(detail);
     setWagons(wList);
     setTxns(txList);
@@ -100,6 +113,14 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({ kind, user, mast
       setErr("Select a valid contract for the chosen depot, contractor and operation date.");
       return;
     }
+    const form = e.currentTarget as HTMLFormElement;
+    const details = new FormData(form);
+    const get = (key: string) => String(details.get(key) ?? "").trim() || undefined;
+    const placement = get("placement_datetime");
+    if ((get("railway_station") || placement) && !rakeNumber.trim()) {
+      setErr("Enter the rake number before adding its station or placement time.");
+      return;
+    }
     try {
       const created = await apiFetch<any>("/api/v1/operations", {
         method: "POST",
@@ -111,10 +132,27 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({ kind, user, mast
           contractor_id: Number(contractorId),
           contract_id: Number(contractId),
           commodity_id: Number(commodityId),
-          rake_number: rakeNumber || undefined,
+          rake_number: rakeNumber.trim() || undefined,
           expected_bags: Number(expectedBags || 0),
+          railway_siding_id: get("railway_siding_id") ? Number(get("railway_siding_id")) : undefined,
+          variety: get("variety"),
+          crop_year: get("crop_year"),
+          consignor: get("consignor"),
+          consignee: get("consignee"),
+          destination: get("destination"),
+          railway_receipt_number: get("railway_receipt_number"),
+          movement_order_number: get("movement_order_number"),
+          release_order_number: get("release_order_number"),
+          railway_station: get("railway_station"),
+          placement_datetime: placement ? new Date(placement + "+05:30").toISOString() : undefined,
+          planned_wagons: Number(get("planned_wagons") || 0),
+          planned_trucks: Number(get("planned_trucks") || 0),
+          expected_weight_mt: get("expected_weight_mt") || "0",
+          remarks: get("remarks"),
         }),
       });
+      form.reset();
+      setRakeNumber("");
       setMsg(`Created ${created.operation_number}`);
       await loadList();
       await loadSelected(created.id);
@@ -146,11 +184,14 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({ kind, user, mast
 
   const handleQuickHandlingSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedOp) return;
+    if (!selectedOp || handlingPending.current) return;
+    handlingPending.current = true;
+    setSavingHandling(true);
     setErr("");
     const payload = {
       operation_id: selectedOp.id,
-      transaction_date: new Date().toISOString().slice(0, 10),
+      transaction_date: new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Kolkata",
+        year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date()),
       source_location: txnSource,
       destination_location: txnDest,
       wagon_id: txnWagonId ? Number(txnWagonId) : undefined,
@@ -169,22 +210,27 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({ kind, user, mast
         queueOfflineOnFail: true,
         offlineLabel: `${kind} Handling (${txnBags} bags)`,
       });
+      setTxnBags("");
+      setRecordPhysical(false);
       if (r.queuedOffline) {
         setMsg("Saved offline to queue — will sync when internet returns.");
         onOfflineQueued();
       } else {
         setMsg(`Recorded ${r.transaction_code}`);
-        setTxnBags("");
         await loadSelected(selectedOp.id);
       }
     } catch (e: any) {
       setErr(e.message);
+    } finally {
+      handlingPending.current = false;
+      setSavingHandling(false);
     }
   };
 
   const repeatLast = () => {
     const last = getLastQuickSelection();
     if (!last) return;
+    setRecordPhysical(false);
     if (last.txnWagonId) setTxnWagonId(String(last.txnWagonId));
     if (last.txnTruckId) setTxnTruckId(String(last.txnTruckId));
     if (last.txnGangId) setTxnGangId(String(last.txnGangId));
@@ -359,6 +405,33 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({ kind, user, mast
             </p>
           )}
         </div>
+        <details className="border-t border-slate-200 pt-3">
+          <summary className="cursor-pointer text-sm font-semibold">Additional operation and railway details</summary>
+          <div key={`${kind}-${depotId}`} className="mt-3 grid gap-3 grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 text-xs font-medium">
+            <label>Railway siding<select className={detailInput} name="railway_siding_id" defaultValue="">
+              <option value="">Select if applicable</option>
+              {masters.sidings.filter((s) => String(s.depot_id) === depotId)
+                .map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+            </select></label>
+            <label>Commodity variety<input className={detailInput} name="variety" maxLength={80} /></label>
+            <label>Crop year<input className={detailInput} name="crop_year" maxLength={20} placeholder="Example: 2026–27" /></label>
+            <label>Expected weight (MT)<input className={detailInput} name="expected_weight_mt" type="number" inputMode="decimal" min="0" max="9999999999.9999" step="0.0001" /></label>
+            {kind === "RECEIPT" ? <>
+              <label>Consignor<input className={detailInput} name="consignor" maxLength={150} /></label>
+              <label>Consignee<input className={detailInput} name="consignee" maxLength={150} /></label>
+              <label>Railway receipt number<input className={detailInput} name="railway_receipt_number" maxLength={80} /></label>
+            </> : <>
+              <label>Movement order number<input className={detailInput} name="movement_order_number" maxLength={80} /></label>
+              <label>Release order number<input className={detailInput} name="release_order_number" maxLength={80} /></label>
+              <label>Destination<input className={detailInput} name="destination" maxLength={150} /></label>
+              <label>Planned trucks<input className={detailInput} name="planned_trucks" type="number" inputMode="numeric" min="0" max="2147483647" step="1" /></label>
+            </>}
+            <label>Planned wagons<input className={detailInput} name="planned_wagons" type="number" inputMode="numeric" min="0" max="2147483647" step="1" /></label>
+            <label>Railway station (with rake)<input className={detailInput} name="railway_station" maxLength={150} /></label>
+            <label>Wagon placement (IST, with rake)<input className={detailInput} name="placement_datetime" type="datetime-local" /></label>
+            <label>Remarks<textarea className={detailInput} name="remarks" maxLength={2500} /></label>
+          </div>
+        </details>
       </form>
 
       {/* Active Operations List */}
@@ -395,6 +468,25 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({ kind, user, mast
               <p className="text-xs text-slate-600">
                 Physical Bags: <b>{selectedOp.reconciliation?.physical_bags ?? 0}</b> | Total Handling Volume: <b>{selectedOp.reconciliation?.total_handling_activity_volume_bags ?? 0}</b> bag-handlings
               </p>
+              <details className="mt-2 text-xs text-slate-700">
+                <summary className="cursor-pointer font-medium">View operation details</summary>
+                <dl className="mt-2 grid grid-cols-2 gap-x-4 gap-y-1">
+                  {[
+                    ["Date", selectedOp.operation_date], ["Contract", selectedOp.contract_number],
+                    ["Siding", selectedOp.siding_name], ["Variety", selectedOp.variety], ["Crop year", selectedOp.crop_year],
+                    ["Consignor", selectedOp.consignor], ["Consignee", selectedOp.consignee],
+                    ["Railway receipt", selectedOp.railway_receipt_number], ["Movement order", selectedOp.movement_order_number],
+                    ["Release order", selectedOp.release_order_number], ["Destination", selectedOp.destination],
+                    ["Planned wagons", selectedOp.planned_wagons], ["Planned trucks", selectedOp.planned_trucks],
+                    ["Expected weight (MT)", selectedOp.expected_weight_mt], ["Remarks", selectedOp.remarks],
+                  ].filter(([, value]) => value !== null && value !== undefined && value !== "").map(([label, value]) =>
+                    <div key={label}><dt className="font-medium">{label}</dt><dd className="break-words">{value}</dd></div>)}
+                  {selectedOp.rakes?.map((rake: any) => <div className="col-span-2" key={rake.id}>
+                    <dt className="font-medium">Rake {rake.rake_number}</dt>
+                    <dd>{rake.railway_station || "—"} · Placement (IST): {displayIst(rake.placement_datetime)}</dd>
+                  </div>)}
+                </dl>
+              </details>
             </div>
             <div className="flex flex-wrap gap-2">
               <button onClick={() => handleWorkflow("SUBMITTED")} className="touch-btn bg-sky-600 text-white text-xs">Submit to Admin</button>
@@ -458,7 +550,7 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({ kind, user, mast
               </button>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-              <select required value={txnActivityId} onChange={(e) => setTxnActivityId(e.target.value)} className="h-11 px-3 rounded-lg border border-slate-300 text-sm bg-white">
+              <select required value={txnActivityId} onChange={(e) => { setTxnActivityId(e.target.value); setRecordPhysical(false); }} className="h-11 px-3 rounded-lg border border-slate-300 text-sm bg-white">
                 <option value="">Select Handling Activity</option>
                 {filteredActivities.map((a) => <option key={a.id} value={a.id}>{lang === "hi" && a.name_hi ? a.name_hi : a.name}</option>)}
               </select>
@@ -479,10 +571,10 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({ kind, user, mast
               <input required type="number" inputMode="numeric" min="0" value={txnBags} onChange={(e) => setTxnBags(e.target.value)} placeholder="Actual Bags Handled" className="h-11 px-3 rounded-lg border border-slate-300 text-sm font-bold" />
               <label className="flex items-center gap-2 text-xs font-medium text-slate-700 px-2">
                 <input type="checkbox" checked={recordPhysical} onChange={(e) => setRecordPhysical(e.target.checked)} className="w-4 h-4" />
-                Count toward Physical Stock
+                Record one physical stock movement (only if these bags have not already been counted)
               </label>
             </div>
-            <button type="submit" className="touch-btn bg-fci-700 hover:bg-fci-800 text-white text-sm">{t(lang, "quickSave")} Activity</button>
+            <button type="submit" disabled={savingHandling || selectedOp.is_locked} className="touch-btn bg-fci-700 hover:bg-fci-800 text-white text-sm disabled:opacity-50">{savingHandling ? "Saving…" : `${t(lang, "quickSave")} Activity`}</button>
           </form>
 
           {/* Gang-to-Wagon/Truck Multi-Allocation Workbench & Live Monitor */}
@@ -505,10 +597,13 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({ kind, user, mast
                       <th className="p-2 border">Wagon</th>
                       <th className="p-2 border">Truck</th>
                       <th className="p-2 border">Gang</th>
+                      <th className="p-2 border">Labour</th>
                       <th className="p-2 border">Activity</th>
                       <th className="p-2 border">Planned</th>
                       <th className="p-2 border">Actual</th>
                       <th className="p-2 border">Balance</th>
+                      <th className="p-2 border">Started (IST)</th>
+                      <th className="p-2 border">Completed (IST)</th>
                       <th className="p-2 border">Status</th>
                       <th className="p-2 border">Action</th>
                     </tr>
@@ -519,10 +614,13 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({ kind, user, mast
                         <td className="p-2 border">{r.wagon_number}</td>
                         <td className="p-2 border">{r.truck_number}</td>
                         <td className="p-2 border font-semibold">{r.gang_code}</td>
+                        <td className="p-2 border">{r.labour_count}</td>
                         <td className="p-2 border">{r.handling_activity}</td>
                         <td className="p-2 border">{r.planned_bags}</td>
                         <td className="p-2 border">{r.actual_bags}</td>
                         <td className="p-2 border">{r.balance_bags}</td>
+                        <td className="p-2 border">{displayIst(r.start_time)}</td>
+                        <td className="p-2 border">{displayIst(r.completion_time)}</td>
                         <td className="p-2 border">
                           <span className={`px-2 py-0.5 rounded-full font-semibold ${
                             r.status === "COMPLETED" ? "bg-emerald-100 text-emerald-800" : r.status === "IN_PROGRESS" ? "bg-amber-100 text-amber-800" : "bg-slate-200 text-slate-700"

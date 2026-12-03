@@ -20,7 +20,7 @@ router = APIRouter(prefix="/api/v1/masters", tags=["Master Data"])
 def list_depots(current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     q = db.query(Depot).filter(Depot.is_active == True)
     allowed = get_allowed_depot_ids(current_user)
-    if allowed is not None and len(allowed) > 0:
+    if allowed is not None:
         q = q.filter(Depot.id.in_(allowed))
     return [
         {"id": d.id, "code": d.code, "name": d.name, "district": d.district, "state": d.state, "address": d.address}
@@ -48,7 +48,11 @@ def create_depot(payload: DepotCreate, request: Request, admin: User = Depends(r
 
 @router.get("/sidings")
 def list_sidings(current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    rows = db.query(RailwaySiding).filter(RailwaySiding.is_active == True).order_by(RailwaySiding.name).all()
+    q = db.query(RailwaySiding).filter(RailwaySiding.is_active.is_(True))
+    allowed = get_allowed_depot_ids(current_user)
+    if allowed is not None:
+        q = q.filter(RailwaySiding.depot_id.in_(allowed))
+    rows = q.order_by(RailwaySiding.name).all()
     return [{"id": s.id, "code": s.code, "name": s.name, "station_name": s.station_name, "depot_id": s.depot_id} for s in rows]
 
 
@@ -66,7 +70,10 @@ def create_siding(payload: RailwaySidingCreate, request: Request, admin: User = 
 
 @router.get("/godowns")
 def list_godowns(depot_id: int | None = None, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    q = db.query(Godown).filter(Godown.is_active == True)
+    q = db.query(Godown).filter(Godown.is_active.is_(True))
+    allowed = get_allowed_depot_ids(current_user)
+    if allowed is not None:
+        q = q.filter(Godown.depot_id.in_(allowed))
     if depot_id:
         q = q.filter(Godown.depot_id == depot_id)
     return [{"id": g.id, "depot_id": g.depot_id, "godown_number": g.godown_number, "capacity_mt": str(g.capacity_mt) if g.capacity_mt else None} for g in q.all()]
