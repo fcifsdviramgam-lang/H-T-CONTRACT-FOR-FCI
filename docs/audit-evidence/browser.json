@@ -1,0 +1,108 @@
+{
+  "scope": "Local synthetic Chromium browser checks; mobile sizes are emulations, not physical devices",
+  "passed": 25,
+  "failed": 0,
+  "cases": [
+    {
+      "case": "Administrator login and dashboard",
+      "status": "passed"
+    },
+    {
+      "case": "All five settings master forms and refreshed dropdowns",
+      "status": "passed"
+    },
+    {
+      "case": "Contract validity and two synthetic rate forms",
+      "status": "passed"
+    },
+    {
+      "case": "Field user creation, suspension and activation",
+      "status": "passed"
+    },
+    {
+      "case": "Last administrator suspension shows the backend rejection without losing access",
+      "status": "passed"
+    },
+    {
+      "case": "Field first-login password change and financial access denied",
+      "status": "passed"
+    },
+    {
+      "case": "Gang creation, labourer registration and bulk attendance",
+      "status": "passed"
+    },
+    {
+      "case": "Truck registration form",
+      "status": "passed"
+    },
+    {
+      "case": "Refresh preserves the field user operational draft and selected wagon",
+      "status": "passed"
+    },
+    {
+      "case": "Mobile entry, synchronous double Save and actual offline queue/sync without duplicates",
+      "status": "passed"
+    },
+    {
+      "case": "Mobile gang allocation and completion retains entered actual below planned quantity",
+      "status": "passed"
+    },
+    {
+      "case": "Receipt UI operation, wagon, linked gang/truck, physical entry and submission",
+      "status": "passed"
+    },
+    {
+      "case": "Issue UI operation, wagon, linked gang/truck, physical entry and submission",
+      "status": "passed"
+    },
+    {
+      "case": "Truck trip completion preserves actual unloading shortage",
+      "status": "passed"
+    },
+    {
+      "case": "Administrator verifies receipt and issue from field browser entries",
+      "status": "passed"
+    },
+    {
+      "case": "Synthetic workslip generation, approval and PDF download",
+      "status": "passed"
+    },
+    {
+      "case": "Synthetic bill generation and exact amount reconciliation",
+      "status": "passed"
+    },
+    {
+      "case": "14 report selectors and Run controls",
+      "status": "passed"
+    },
+    {
+      "case": "Report PDF and Excel browser downloads",
+      "status": "passed"
+    },
+    {
+      "case": "Administrator audit viewer",
+      "status": "passed"
+    },
+    {
+      "case": "desktop viewport authorized navigation",
+      "status": "passed"
+    },
+    {
+      "case": "laptop viewport authorized navigation",
+      "status": "passed"
+    },
+    {
+      "case": "Android emulation viewport authorized navigation",
+      "status": "passed"
+    },
+    {
+      "case": "iPhone emulation viewport authorized navigation",
+      "status": "passed"
+    },
+    {
+      "case": "tablet viewport authorized navigation",
+      "status": "passed"
+    }
+  ],
+  "browser_errors": []
+}

@@ -1,0 +1,18 @@
+{
+  "health": 200,
+  "frontend": 200,
+  "admin_login": true,
+  "authenticated_profile": true,
+  "unauthenticated_finance_denied": true,
+  "migration_head": "0003_financial_uniqueness",
+  "scope": "Fresh local QA PostgreSQL database; no production access",
+  "python_runtime": "3.11",
+  "node_builder": "22",
+  "build": "passed",
+  "startup_to_health_ms": 7832.75,
+  "session_ca": "BuildKit secret mount only; TLS verification enabled",
+  "image_id": "sha256:689a09a9ad238131e56496d896d49a8466ff4c22314293dba236a331e12601fa",
+  "frontend_assets": 2,
+  "startup_to_smoke_ms": 6014.38,
+  "final_source_smoke_checks": "passed"
+}

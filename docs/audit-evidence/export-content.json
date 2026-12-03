@@ -1,0 +1,21 @@
+{
+  "scope": "Read/export checks of synthetic local QA records; official layout acceptance pending MTF",
+  "checks": [
+    {
+      "resource": "workslips",
+      "pdf_number_and_total_match_database": true,
+      "excel_number_and_total_match_database": true,
+      "pages": 1,
+      "total": "2500.00",
+      "rates": "synthetic only"
+    },
+    {
+      "resource": "bills",
+      "pdf_number_and_total_match_database": true,
+      "excel_number_and_total_match_database": true,
+      "pages": 1,
+      "total": "2500.00",
+      "rates": "synthetic only"
+    }
+  ]
+}

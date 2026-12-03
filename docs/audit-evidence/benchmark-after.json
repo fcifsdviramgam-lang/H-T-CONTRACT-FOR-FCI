@@ -1,0 +1,86 @@
+{
+  "/api/v1/dashboard/summary": {
+    "milliseconds": [
+      263.64,
+      78.71,
+      76.36
+    ],
+    "median_ms": 78.71,
+    "sql_queries": [
+      21,
+      21,
+      21
+    ],
+    "returned_rows": null
+  },
+  "/api/v1/labour/productivity": {
+    "milliseconds": [
+      101.67,
+      99.14,
+      96.06
+    ],
+    "median_ms": 99.14,
+    "sql_queries": [
+      6,
+      6,
+      6
+    ],
+    "returned_rows": 100
+  },
+  "/api/v1/operations": {
+    "milliseconds": [
+      35.68,
+      16.27,
+      16.21
+    ],
+    "median_ms": 16.27,
+    "sql_queries": [
+      4,
+      4,
+      4
+    ],
+    "returned_rows": 100
+  },
+  "/api/v1/workslips": {
+    "milliseconds": [
+      29.18,
+      23.91,
+      23.04
+    ],
+    "median_ms": 23.91,
+    "sql_queries": [
+      4,
+      4,
+      4
+    ],
+    "returned_rows": 200
+  },
+  "/api/v1/trucks": {
+    "milliseconds": [
+      15.72,
+      17.65,
+      14.29
+    ],
+    "median_ms": 15.72,
+    "sql_queries": [
+      3,
+      3,
+      3
+    ],
+    "returned_rows": 500
+  },
+  "workslips_full_function": {
+    "milliseconds": [
+      1176.75,
+      912.75,
+      1263.68
+    ],
+    "median_ms": 1176.75,
+    "sql_queries": [
+      21,
+      21,
+      21
+    ],
+    "returned_rows": 10000
+  }
+}
