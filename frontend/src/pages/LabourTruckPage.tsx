@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { apiFetch } from "../services/api";
+import { apiFetch, downloadFile } from "../services/api";
 import { MasterBundle } from "../types";
 
 export const LabourManagementPage: React.FC<{ masters: MasterBundle }> = ({ masters }) => {
@@ -164,7 +164,18 @@ export const LabourManagementPage: React.FC<{ masters: MasterBundle }> = ({ mast
   );
 };
 
-export const TruckManagementPage: React.FC<{ masters: MasterBundle }> = ({ masters }) => {
+type TruckPreview = {
+  imported: number;
+  ready: number;
+  invalid: number;
+  rows: { row: number; status: "ready" | "invalid" | "duplicate"; registration_number?: string; detail?: string }[];
+};
+
+export const TruckManagementPage: React.FC<{ masters: MasterBundle; canImport: boolean }> = ({ masters, canImport }) => {
+  const [truckFile, setTruckFile] = useState<File | null>(null);
+  const [importContractor, setImportContractor] = useState("");
+  const [preview, setPreview] = useState<TruckPreview | null>(null);
+  const [importBusy, setImportBusy] = useState(false);
   const [trucks, setTrucks] = useState<any[]>([]);
   const [trips, setTrips] = useState<any[]>([]);
   const [ops, setOps] = useState<any[]>([]);
@@ -218,6 +229,31 @@ export const TruckManagementPage: React.FC<{ masters: MasterBundle }> = ({ maste
     }
   };
 
+  const importWorkbook = async (isPreview: boolean) => {
+    if (!truckFile || !importContractor || importBusy) return;
+    setErr("");
+    setMsg("");
+    setImportBusy(true);
+    const form = new FormData();
+    form.set("file", truckFile);
+    form.set("contractor_id", importContractor);
+    form.set("preview", String(isPreview));
+    try {
+      const result = await apiFetch<TruckPreview>("/api/v1/trucks/import-excel", { method: "POST", body: form });
+      if (isPreview) setPreview(result);
+      else {
+        setPreview(null);
+        setMsg(`Imported ${result.imported} truck(s). Existing records were not changed.`);
+        await load();
+      }
+    } catch (error) {
+      setPreview(null);
+      setErr(error instanceof Error ? error.message : "Unable to import the workbook.");
+    } finally {
+      setImportBusy(false);
+    }
+  };
+
   const logTrip = async (e: React.FormEvent) => {
     e.preventDefault();
     setErr("");
@@ -258,6 +294,38 @@ export const TruckManagementPage: React.FC<{ masters: MasterBundle }> = ({ maste
     <div className="space-y-5">
       {msg && <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-sm text-emerald-800">{msg}</div>}
       {err && <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-sm text-red-700">{err}</div>}
+      {canImport && (
+        <section aria-labelledby="truck-import-title" className="bg-white rounded-xl border border-slate-200 p-4 space-y-3">
+          <h3 id="truck-import-title" className="text-sm font-bold text-slate-800">Import trucks from Excel</h3>
+          <p className="text-sm text-slate-600">Preview up to 500 trucks for one contractor. Duplicate registrations are skipped; existing records are never updated.</p>
+          <button type="button" className="text-sm font-semibold text-fci-700 underline" onClick={() => {
+            downloadFile("/api/v1/trucks/import-template", "fci-truck-import.xlsx")
+              .catch((error) => setErr(error instanceof Error ? error.message : "Template download failed."));
+          }}>Download truck template</button>
+          <div className="grid gap-2 sm:grid-cols-2">
+            <label className="grid gap-1 text-sm text-slate-700">Contractor
+              <select value={importContractor} disabled={importBusy} onChange={(e) => { setImportContractor(e.target.value); setPreview(null); }} className="h-10 px-2 rounded-lg border bg-white">
+                <option value="">Select Contractor</option>
+                {masters.contractors.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+              </select>
+            </label>
+            <label className="grid gap-1 text-sm text-slate-700">Truck workbook (.xlsx)
+              <input type="file" accept=".xlsx" disabled={importBusy} onChange={(e) => { setTruckFile(e.target.files?.[0] || null); setPreview(null); }} />
+            </label>
+          </div>
+          <button type="button" className="touch-btn bg-slate-800 text-white text-sm disabled:opacity-50" disabled={!truckFile || !importContractor || importBusy} onClick={() => void importWorkbook(true)}>Preview import</button>
+          {preview && (
+            <div className="space-y-2">
+              <p role="status" className="text-sm">{preview.ready} ready, {preview.invalid} invalid, {preview.rows.filter((row) => row.status === "duplicate").length} duplicates.</p>
+              {preview.invalid > 0 && <p className="text-sm text-red-700">Correct the invalid rows and select the workbook again.</p>}
+              {preview.rows.length > 0 && <ul className="max-h-60 overflow-auto border rounded divide-y text-sm" aria-label="Import preview rows">
+                {preview.rows.map((row) => <li className="p-2" key={row.row}>Row {row.row}: {row.registration_number || ""} {row.status}{row.detail ? ` — ${row.detail}` : ""}</li>)}
+              </ul>}
+              <button type="button" className="touch-btn bg-fci-700 text-white text-sm disabled:opacity-50" disabled={!preview.ready || !!preview.invalid || importBusy} onClick={() => void importWorkbook(false)}>Import {preview.ready} trucks</button>
+            </div>
+          )}
+        </section>
+      )}
       <form onSubmit={registerTruck} className="bg-white rounded-xl border border-slate-200 p-4 flex flex-wrap gap-3 items-end">
         <div>
           <label className="block text-xs font-medium text-slate-600 mb-1">Registration Number</label>

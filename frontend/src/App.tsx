@@ -137,7 +137,7 @@ export default function App() {
         <OperationsPage kind="ISSUE" user={user} masters={masters} lang={lang} onOfflineQueued={() => setOfflineCount(getOfflineQueue().length)} />
       )}
       {activeTab === "labour" && <LabourManagementPage masters={masters} />}
-      {activeTab === "truck" && <TruckManagementPage masters={masters} />}
+      {activeTab === "truck" && <TruckManagementPage masters={masters} canImport={user.role === "ADMIN"} />}
       {activeTab === "workslip" && user.role === "ADMIN" && <WorkslipManagementPage masters={masters} />}
       {activeTab === "bill" && user.role === "ADMIN" && <BillManagementPage masters={masters} />}
       {activeTab === "contract" && user.role === "ADMIN" && <ContractRatePage masters={masters} onRefreshMasters={loadMasters} />}
