@@ -146,22 +146,22 @@ class OperationCreate(BaseModel):
     contractor_id: int
     contract_id: int
     commodity_id: int
-    variety: Optional[str] = None
-    crop_year: Optional[str] = None
-    consignor: Optional[str] = None
-    consignee: Optional[str] = None
-    destination: Optional[str] = None
-    railway_receipt_number: Optional[str] = None
-    movement_order_number: Optional[str] = None
-    release_order_number: Optional[str] = None
-    rake_number: Optional[str] = None
-    railway_station: Optional[str] = None
+    variety: Optional[str] = Field(default=None, max_length=80)
+    crop_year: Optional[str] = Field(default=None, max_length=20)
+    consignor: Optional[str] = Field(default=None, max_length=150)
+    consignee: Optional[str] = Field(default=None, max_length=150)
+    destination: Optional[str] = Field(default=None, max_length=150)
+    railway_receipt_number: Optional[str] = Field(default=None, max_length=80)
+    movement_order_number: Optional[str] = Field(default=None, max_length=80)
+    release_order_number: Optional[str] = Field(default=None, max_length=80)
+    rake_number: Optional[str] = Field(default=None, max_length=80)
+    railway_station: Optional[str] = Field(default=None, max_length=150)
     placement_datetime: Optional[datetime] = None
-    planned_wagons: int = Field(default=0, ge=0)
-    planned_trucks: int = Field(default=0, ge=0)
-    expected_bags: int = Field(default=0, ge=0)
-    expected_weight_mt: Decimal = Field(default=Decimal("0.0000"), ge=0)
-    remarks: Optional[str] = None
+    planned_wagons: int = Field(default=0, ge=0, le=2147483647)
+    planned_trucks: int = Field(default=0, ge=0, le=2147483647)
+    expected_bags: int = Field(default=0, ge=0, le=2147483647)
+    expected_weight_mt: Decimal = Field(default=Decimal("0.0000"), ge=0, max_digits=14, decimal_places=4)
+    remarks: Optional[str] = Field(default=None, max_length=2500)
     idempotency_key: Optional[str] = None
 
 

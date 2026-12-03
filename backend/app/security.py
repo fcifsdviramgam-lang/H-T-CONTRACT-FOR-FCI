@@ -125,13 +125,18 @@ def get_allowed_depot_ids(user: User) -> Optional[List[int]]:
     """Returns None for Admin (unrestricted), or list of assigned depot IDs for Field User."""
     if user.role and user.role.code == "ADMIN":
         return None
-    depot_ids = [loc.depot_id for loc in (user.locations or []) if loc.depot_id is not None]
-    return depot_ids
+    depot_ids = set()
+    for loc in user.locations or []:
+        if loc.depot_id is not None:
+            depot_ids.add(loc.depot_id)
+        elif loc.railway_siding and loc.railway_siding.depot_id is not None:
+            depot_ids.add(loc.railway_siding.depot_id)
+    return sorted(depot_ids)
 
 
 def enforce_depot_access(user: User, depot_id: int) -> None:
     allowed = get_allowed_depot_ids(user)
-    if allowed is not None and len(allowed) > 0 and depot_id not in allowed:
+    if allowed is not None and depot_id not in allowed:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Access denied: you are not assigned to this depot/location.",

@@ -1,7 +1,7 @@
 import io
 import re
 from zipfile import ZipFile
-from datetime import datetime, date
+from datetime import datetime, date, timezone
 from decimal import Decimal, InvalidOperation
 from fastapi import APIRouter, Depends, HTTPException, Request, UploadFile, File, Form
 from fastapi.responses import Response
@@ -23,6 +23,9 @@ from app.models import (
     LabourGang,
     HandlingActivityType,
     Truck,
+    Contract,
+    Depot,
+    RailwaySiding,
     Commodity,
     WorkslipTransactionLink,
     User,
@@ -95,6 +98,7 @@ def _serialize_op(op: Operation) -> dict:
                 "id": r.id,
                 "rake_number": r.rake_number,
                 "railway_station": r.railway_station,
+                "placement_datetime": r.placement_datetime.isoformat() if r.placement_datetime else None,
                 "total_wagons": r.total_wagons,
                 "status": r.status,
             }
@@ -113,7 +117,7 @@ def list_operations(
 ):
     q = db.query(Operation)
     allowed = get_allowed_depot_ids(current_user)
-    if allowed is not None and len(allowed) > 0:
+    if allowed is not None:
         q = q.filter(Operation.depot_id.in_(allowed))
     if operation_kind:
         q = q.filter(Operation.operation_kind == operation_kind.upper())
@@ -132,19 +136,50 @@ def create_operation(
     db: Session = Depends(get_db),
 ):
     kind = payload.operation_kind.upper()
-    if kind not in ("RECEIPT", "ISSUE"):
-        raise HTTPException(status_code=400, detail="operation_kind must be RECEIPT or ISSUE.")
+    subtype = payload.operation_subtype.upper()
+    subtypes = {
+        "RECEIPT": {"RAILWAY_RECEIPT", "ROAD_RECEIPT", "DEPOT_TO_DEPOT_RECEIPT", "OTHER_AUTHORIZED_RECEIPT"},
+        "ISSUE": {"RAILWAY_DISPATCH", "ROAD_DISPATCH", "DEPOT_TO_DEPOT_TRANSFER", "OTHER_AUTHORIZED_ISSUE"},
+    }
+    if kind not in subtypes or subtype not in subtypes[kind]:
+        raise HTTPException(400, "Select a valid receipt or issue type.")
     enforce_depot_access(current_user, payload.depot_id)
+    if get_allowed_depot_ids(current_user) is not None and kind.lower() not in (current_user.module_permissions or []):
+        raise HTTPException(403, "Your account does not have permission to create this operation type.")
 
     if payload.idempotency_key:
         existing = db.query(Operation).filter(Operation.idempotency_key == payload.idempotency_key).first()
         if existing:
+            enforce_depot_access(current_user, existing.depot_id)
+            if existing.depot_id != payload.depot_id or existing.operation_kind != kind:
+                raise HTTPException(409, "This request was already used for a different operation.")
             return _serialize_op(existing)
+
+    depot = db.get(Depot, payload.depot_id)
+    commodity = db.get(Commodity, payload.commodity_id)
+    if not depot or not depot.is_active or not commodity or not commodity.is_active:
+        raise HTTPException(400, "Select an active depot and commodity.")
+    contract = db.get(Contract, payload.contract_id)
+    if not contract or not contract.is_active or contract.contractor_id != payload.contractor_id or (
+        contract.depot_id not in (None, payload.depot_id)
+    ) or not contract.commencement_date <= payload.operation_date <= contract.expiry_date:
+        raise HTTPException(400, "Select an active contract for this contractor, depot and operation date.")
+    if payload.railway_siding_id is not None:
+        siding = db.get(RailwaySiding, payload.railway_siding_id)
+        if not siding or not siding.is_active or siding.depot_id != payload.depot_id:
+            raise HTTPException(400, "Select an active railway siding for this depot.")
+        if contract.railway_siding_id not in (None, siding.id):
+            raise HTTPException(400, "This contract is for a different railway siding.")
+    if (payload.railway_station or payload.placement_datetime) and not (payload.rake_number or "").strip():
+        raise HTTPException(400, "Enter the rake number before saving station or placement time.")
+    placement = payload.placement_datetime
+    if placement is not None and placement.tzinfo is not None:
+        placement = placement.astimezone(timezone.utc).replace(tzinfo=None)
 
     op = Operation(
         operation_number=_next_op_number(db, kind, payload.operation_date),
         operation_kind=kind,
-        operation_subtype=payload.operation_subtype.upper(),
+        operation_subtype=subtype,
         operation_date=payload.operation_date,
         depot_id=payload.depot_id,
         railway_siding_id=payload.railway_siding_id,
@@ -170,14 +205,14 @@ def create_operation(
     db.add(op)
     db.flush()
 
-    if payload.rake_number:
+    if (payload.rake_number or "").strip():
         db.add(
             RailwayRake(
                 operation_id=op.id,
                 rake_number=payload.rake_number.strip().upper(),
                 railway_station=payload.railway_station,
                 railway_receipt_number=payload.railway_receipt_number,
-                placement_datetime=payload.placement_datetime,
+                placement_datetime=placement,
                 total_wagons=payload.planned_wagons,
                 status="ACTIVE",
             )

@@ -1,11 +1,11 @@
 import { AddContractForm } from "../components/AddContractForm";
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Download, Printer } from "lucide-react";
 import { apiFetch, downloadFile } from "../services/api";
-import { MasterBundle } from "../types";
+import { AuthUser, MasterBundle } from "../types";
 
 export const UserManagementPage: React.FC<{ masters: MasterBundle }> = ({ masters }) => {
-  const [users, setUsers] = useState<any[]>([]);
+  const [users, setUsers] = useState<AuthUser[]>([]);
   const [username, setUsername] = useState("");
   const [fullName, setFullName] = useState("");
   const [tempPass, setTempPass] = useState("");
@@ -13,8 +13,11 @@ export const UserManagementPage: React.FC<{ masters: MasterBundle }> = ({ master
   const [depotId, setDepotId] = useState("");
   const [msg, setMsg] = useState("");
   const [err, setErr] = useState("");
+  const [editing, setEditing] = useState<AuthUser | null>(null);
+  const [selectedDepots, setSelectedDepots] = useState<number[]>([]);
+  const [savingDepots, setSavingDepots] = useState(false);
 
-  const load = async () => setUsers(await apiFetch<any[]>("/api/v1/users"));
+  const load = async () => setUsers(await apiFetch<AuthUser[]>("/api/v1/users"));
   useEffect(() => {
     load();
   }, []);
@@ -42,6 +45,46 @@ export const UserManagementPage: React.FC<{ masters: MasterBundle }> = ({ master
       setErr(e.message);
     }
   };
+
+  const locationDepot = (loc: AuthUser["locations"][number]) =>
+    loc.depot_id ?? masters.sidings.find((s) => s.id === loc.railway_siding_id)?.depot_id;
+  const assignedDepots = (u: AuthUser) => Array.from(new Set(
+    u.locations.map(locationDepot).filter((id): id is number => id != null)
+  ));
+
+  const editDepots = (u: AuthUser) => {
+    setEditing(u);
+    setSelectedDepots(assignedDepots(u));
+    setErr("");
+    setMsg("");
+  };
+
+  async function saveDepots(e: React.FormEvent) {
+    e.preventDefault();
+    if (!editing || savingDepots) return;
+    setSavingDepots(true);
+    setErr("");
+    const knownDepots = new Set(masters.depots.map((depot) => depot.id));
+    const existing = editing.locations.filter((loc) => {
+      const id = locationDepot(loc);
+      return id == null || !knownDepots.has(id) || selectedDepots.includes(id);
+    });
+    const priorDepots = assignedDepots(editing);
+    const locations = [
+      ...existing.map((loc) => ({ depot_id: loc.depot_id, railway_siding_id: loc.railway_siding_id, location_label: loc.location_label })),
+      ...selectedDepots.filter((id) => !priorDepots.includes(id)).map((depot_id) => ({ depot_id })),
+    ];
+    try {
+      await apiFetch(`/api/v1/users/${editing.id}`, { method: "PATCH", body: JSON.stringify({ locations }) });
+      setMsg(`Depot access updated for ${editing.username}.`);
+      setEditing(null);
+      await load();
+    } catch (err) {
+      setErr(err instanceof Error ? err.message : "Could not update depot access.");
+    } finally {
+      setSavingDepots(false);
+    }
+  }
 
   const toggleStatus = async (u: any) => {
     const next = u.status === "ACTIVE" ? "SUSPENDED" : "ACTIVE";
@@ -76,13 +119,29 @@ export const UserManagementPage: React.FC<{ masters: MasterBundle }> = ({ master
           <option value="FIELD_USER">Field User</option>
           <option value="ADMIN">Administrator</option>
         </select>
-        <select value={depotId} onChange={(e) => setDepotId(e.target.value)} className="h-10 px-2 rounded-lg border text-sm bg-white">
+        <select aria-label="Assigned depot" required={roleCode === "FIELD_USER"} value={depotId} onChange={(e) => setDepotId(e.target.value)} className="h-10 px-2 rounded-lg border text-sm bg-white">
           <option value="">Assigned Depot</option>
           {masters.depots.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
         </select>
         <button type="submit" className="h-10 rounded-lg bg-fci-700 text-white text-sm font-medium">Create User</button>
       </form>
 
+      {editing && <form aria-label="Edit assigned depots" onSubmit={saveDepots}
+        className="bg-white rounded-xl border border-slate-200 p-4 space-y-3">
+        <h3 className="text-sm font-semibold">Edit assigned depots for {editing.username}</h3>
+        <p className="text-sm text-slate-600">Field users with no assigned depot cannot see or change depot operations.</p>
+        <fieldset className="flex flex-wrap gap-3 text-sm" disabled={savingDepots}>
+          {masters.depots.map((depot) => <label key={depot.id} className="flex items-center gap-1.5">
+            <input type="checkbox" checked={selectedDepots.includes(depot.id)} onChange={(event) =>
+              setSelectedDepots(event.target.checked ? [...selectedDepots, depot.id] : selectedDepots.filter((id) => id !== depot.id))} />
+            {depot.name}
+          </label>)}
+        </fieldset>
+        <div className="flex gap-2">
+          <button type="submit" disabled={savingDepots} className="touch-btn bg-fci-700 text-white text-sm">Save depot access</button>
+          <button type="button" disabled={savingDepots} className="touch-btn border text-sm" onClick={() => setEditing(null)}>Cancel</button>
+        </div>
+      </form>}
       <div className="bg-white rounded-xl border border-slate-200 p-4 overflow-x-auto">
         <table className="w-full text-xs border-collapse">
           <thead>
@@ -90,6 +149,7 @@ export const UserManagementPage: React.FC<{ masters: MasterBundle }> = ({ master
               <th className="p-2 border">Username</th>
               <th className="p-2 border">Name</th>
               <th className="p-2 border">Role</th>
+              <th className="p-2 border">Depots</th>
               <th className="p-2 border">Status</th>
               <th className="p-2 border">Actions</th>
             </tr>
@@ -100,12 +160,18 @@ export const UserManagementPage: React.FC<{ masters: MasterBundle }> = ({ master
                 <td className="p-2 border font-semibold">{u.username}</td>
                 <td className="p-2 border">{u.full_name}</td>
                 <td className="p-2 border">{u.role}</td>
+                <td className="p-2 border">{u.role === "ADMIN" ? "All" : assignedDepots(u).map((id) =>
+                  masters.depots.find((depot) => depot.id === id)?.name ?? `Depot #${id}`).join(", ") || "Unassigned"}</td>
                 <td className="p-2 border">{u.status}</td>
-                <td className="p-2 border flex gap-1.5">
+                <td className="p-2 border">
+                  <div className="flex flex-wrap gap-1.5">
+                  {u.role !== "ADMIN" && <button type="button" onClick={() => editDepots(u)}
+                    className="px-2.5 py-1 rounded bg-fci-700 text-white">Edit depot access</button>}
                   <button onClick={() => toggleStatus(u)} className="px-2.5 py-1 rounded bg-slate-800 text-white">
                     {u.status === "ACTIVE" ? "Suspend" : "Activate"}
                   </button>
                   <button onClick={() => resetPassword(u)} className="px-2.5 py-1 rounded bg-amber-600 text-white">Reset Password</button>
+                  </div>
                 </td>
               </tr>
             ))}
@@ -122,18 +188,58 @@ export const ReportsMISPage: React.FC = () => {
   const [dateTo, setDateTo] = useState("");
   const [search, setSearch] = useState("");
   const [data, setData] = useState<any | null>(null);
+  const [applied, setApplied] = useState<{ type: string; query: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const request = useRef(0);
 
-  const load = async () => {
-    const qs = new URLSearchParams();
-    if (dateFrom) qs.set("date_from", dateFrom);
-    if (dateTo) qs.set("date_to", dateTo);
-    if (search) qs.set("search", search);
-    setData(await apiFetch(`/api/v1/reports/${reportType}?${qs.toString()}`));
+  const load = async (type = reportType, page = 1, appliedQuery?: string) => {
+    const seq = ++request.current;
+    setBusy(true);
+    setError("");
+    if (appliedQuery === undefined && dateFrom && dateTo && dateFrom > dateTo) {
+      setData(null);
+      setApplied(null);
+      setBusy(false);
+      setError("Start date cannot be after end date.");
+      return;
+    }
+    const qs = new URLSearchParams(appliedQuery);
+    if (appliedQuery === undefined) {
+      if (dateFrom) qs.set("date_from", dateFrom);
+      if (dateTo) qs.set("date_to", dateTo);
+      if (search.trim()) qs.set("search", search.trim());
+    }
+    const query = qs.toString();
+    if (page === 1) {
+      setApplied(null);
+      setData(null);
+    }
+    qs.set("page", String(page));
+    try {
+      const result = await apiFetch(`/api/v1/reports/${type}?${qs}`);
+      if (seq !== request.current) return;
+      setData(result);
+      setApplied({ type, query });
+    } catch (err) {
+      if (seq === request.current) setError(err instanceof Error ? err.message : "Report could not load.");
+    } finally {
+      if (seq === request.current) setBusy(false);
+    }
   };
 
-  useEffect(() => {
-    load();
-  }, [reportType]);
+  useEffect(() => { void load(); return () => { request.current += 1; }; }, [reportType]);
+
+  async function exportReport(format: "pdf" | "excel") {
+    if (!applied || busy) return;
+    setError("");
+    try {
+      await downloadFile(`/api/v1/reports/${applied.type}/export/${format}?${applied.query}`,
+        `${applied.type}.${format === "pdf" ? "pdf" : "xlsx"}`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Report could not download.");
+    }
+  }
 
   const reportOptions = [
     ["daily_receipt", "Daily Receipt Report"],
@@ -155,25 +261,28 @@ export const ReportsMISPage: React.FC = () => {
   return (
     <div className="space-y-4">
       <div className="no-print bg-white rounded-xl border border-slate-200 p-4 flex flex-wrap gap-2 items-end">
-        <select value={reportType} onChange={(e) => setReportType(e.target.value)} className="h-10 px-3 rounded-lg border text-sm bg-white">
+        <select aria-label="Report type" value={reportType} onChange={(e) => setReportType(e.target.value)} className="h-10 px-3 rounded-lg border text-sm bg-white">
           {reportOptions.map(([k, lbl]) => <option key={k} value={k}>{lbl}</option>)}
         </select>
-        <input type="date" value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} className="h-10 px-2 rounded-lg border text-sm" />
-        <input type="date" value={dateTo} onChange={(e) => setDateTo(e.target.value)} className="h-10 px-2 rounded-lg border text-sm" />
-        <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search..." className="h-10 px-3 rounded-lg border text-sm" />
-        <button onClick={load} className="h-10 px-4 rounded-lg bg-fci-700 text-white text-sm font-medium">Run</button>
-        <button onClick={() => downloadFile(`/api/v1/reports/${reportType}/export/pdf`, `${reportType}.pdf`)} className="h-10 px-3 rounded-lg bg-slate-800 text-white text-xs inline-flex items-center gap-1">
+        <input aria-label="From date" type="date" value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} className="h-10 px-2 rounded-lg border text-sm" />
+        <input aria-label="To date" type="date" value={dateTo} onChange={(e) => setDateTo(e.target.value)} className="h-10 px-2 rounded-lg border text-sm" />
+        <input aria-label="Search report" maxLength={160} value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search..." className="h-10 px-3 rounded-lg border text-sm" />
+        <button disabled={busy} onClick={() => void load()} className="h-10 px-4 rounded-lg bg-fci-700 text-white text-sm font-medium">{busy ? "Loading…" : "Run"}</button>
+        <button disabled={!applied || busy} onClick={() => void exportReport("pdf")} className="h-10 px-3 rounded-lg bg-slate-800 text-white text-xs inline-flex items-center gap-1">
           <Download className="w-3.5 h-3.5" /> PDF
         </button>
-        <button onClick={() => downloadFile(`/api/v1/reports/${reportType}/export/excel`, `${reportType}.xlsx`)} className="h-10 px-3 rounded-lg bg-slate-200 text-slate-800 text-xs font-medium">Excel</button>
-        <button onClick={() => window.print()} className="h-10 px-3 rounded-lg border text-xs inline-flex items-center gap-1">
+        <button disabled={!applied || busy} onClick={() => void exportReport("excel")} className="h-10 px-3 rounded-lg bg-slate-200 text-slate-800 text-xs font-medium">Excel</button>
+        <button disabled={!data || busy} onClick={() => window.print()} className="h-10 px-3 rounded-lg border text-xs inline-flex items-center gap-1">
           <Printer className="w-3.5 h-3.5" /> Print A4
         </button>
       </div>
 
-      {data && (
+      {error && <p role="alert" className="p-3 rounded-lg border border-red-200 bg-red-50 text-sm text-red-800">{error}</p>}
+      {data && applied && (
         <div className="bg-white rounded-xl border border-slate-200 p-4 overflow-x-auto">
           <h3 className="text-base font-bold text-slate-900 mb-3">{data.title} ({data.total_count} records)</h3>
+          <p className="text-xs text-slate-600 mb-2">Downloads include all matching records using the filters last applied.</p>
+          {data.total_count === 0 && <p className="text-sm text-slate-700 py-2">No records match these filters.</p>}
           <table className="w-full text-xs border-collapse">
             <thead>
               <tr className="bg-slate-100 text-left">
@@ -193,6 +302,13 @@ export const ReportsMISPage: React.FC = () => {
               )}
             </tbody>
           </table>
+          {data.total_count > data.page_size && <div className="no-print flex flex-wrap items-center gap-2 py-3 text-sm">
+            <button className="rounded border px-3 py-1 disabled:opacity-50" disabled={busy || data.page <= 1}
+              onClick={() => void load(applied.type, data.page - 1, applied.query)}>Previous page</button>
+            <span>Page {data.page} of {Math.ceil(data.total_count / data.page_size)}</span>
+            <button className="rounded border px-3 py-1 disabled:opacity-50" disabled={busy || data.page * data.page_size >= data.total_count}
+              onClick={() => void load(applied.type, data.page + 1, applied.query)}>Next page</button>
+          </div>}
         </div>
       )}
     </div>

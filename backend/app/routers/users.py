@@ -94,7 +94,12 @@ def update_user(
         user.module_permissions = payload.module_permissions
     if payload.preferred_language is not None:
         user.preferred_language = payload.preferred_language
+    location_changes = {}
     if payload.locations is not None:
+        prev["locations"] = [{"depot_id": loc.depot_id, "railway_siding_id": loc.railway_siding_id}
+                             for loc in user.locations]
+        location_changes["locations"] = [{"depot_id": loc.depot_id, "railway_siding_id": loc.railway_siding_id}
+                                         for loc in payload.locations]
         db.query(UserLocation).filter(UserLocation.user_id == user.id).delete()
         for loc in payload.locations:
             db.add(
@@ -113,7 +118,7 @@ def update_user(
         entity_type="USER",
         entity_id=user.id,
         previous_value=prev,
-        updated_value={"status": user.status, "module_permissions": user.module_permissions, "full_name": user.full_name},
+        updated_value={"status": user.status, "module_permissions": user.module_permissions, "full_name": user.full_name, **location_changes},
         ip_address=get_client_ip(request),
     )
     db.commit()
