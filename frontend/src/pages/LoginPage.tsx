@@ -12,9 +12,11 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLoginSuccess }) => {
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+  const [showPassword, setShowPassword] = useState(false);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (loading) return;
     setError("");
     setLoading(true);
     try {
@@ -45,15 +47,18 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLoginSuccess }) => {
         </div>
 
         {error && (
-          <div className="mb-4 p-3 rounded-lg bg-red-50 border border-red-200 text-sm text-red-700">{error}</div>
+          <div role="alert" className="mb-4 p-3 rounded-lg bg-red-50 border border-red-200 text-sm text-red-700">{error}</div>
         )}
 
         <form onSubmit={handleSubmit} className="space-y-4">
           <div>
-            <label className="block text-sm font-medium text-slate-700 mb-1">Username</label>
+            <label htmlFor="login-username" className="block text-sm font-medium text-slate-700 mb-1">Username</label>
             <input
+              id="login-username"
               type="text"
               required
+              autoCapitalize="none"
+              spellCheck={false}
               autoComplete="username"
               value={username}
               onChange={(e) => setUsername(e.target.value)}
@@ -62,9 +67,10 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLoginSuccess }) => {
             />
           </div>
           <div>
-            <label className="block text-sm font-medium text-slate-700 mb-1">Password</label>
+            <label htmlFor="login-password" className="block text-sm font-medium text-slate-700 mb-1">Password</label>
             <input
-              type="password"
+              id="login-password"
+              type={showPassword ? "text" : "password"}
               required
               autoComplete="current-password"
               value={password}
@@ -72,10 +78,15 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLoginSuccess }) => {
               placeholder="Enter password"
               className="w-full h-11 px-3 rounded-lg border border-slate-300 text-sm"
             />
+            <button type="button" aria-controls="login-password" aria-pressed={showPassword} onClick={() => setShowPassword((v) => !v)} className="min-h-[44px] text-sm font-medium text-fci-700 px-1">
+              {showPassword ? "Hide password" : "Show password"}
+            </button>
+            <p className="text-xs text-slate-600">Forgot your password? Field users can request a reset from their administrator. Administrators should contact the authorized application owner for account recovery.</p>
           </div>
           <button
             type="submit"
             disabled={loading}
+            aria-busy={loading}
             className="touch-btn w-full bg-fci-700 hover:bg-fci-800 text-white flex items-center justify-center gap-2 disabled:opacity-50"
           >
             <Lock className="w-4 h-4" />
