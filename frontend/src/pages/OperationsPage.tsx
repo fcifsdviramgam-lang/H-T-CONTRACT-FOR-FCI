@@ -1,9 +1,10 @@
 import React, { useEffect, useState } from "react";
-import { Plus, Repeat, CheckCircle2, Upload, Activity } from "lucide-react";
+import { Plus, Repeat, CheckCircle2, Activity } from "lucide-react";
 import { apiFetch } from "../services/api";
 import { getLastQuickSelection, saveLastQuickSelection } from "../services/offlineQueue";
 import { AuthUser, Language, MasterBundle } from "../types";
 import { t } from "../i18n/translations";
+import { WagonExcelImport } from "../components/WagonExcelImport";
 
 interface OperationsPageProps {
   kind: "RECEIPT" | "ISSUE";
@@ -125,19 +126,6 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({ kind, user, mast
         }),
       });
       setWagonNo("");
-      await loadSelected(selectedOp.id);
-    } catch (e: any) {
-      setErr(e.message);
-    }
-  };
-
-  const handleExcelUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    if (!selectedOp || !e.target.files?.[0]) return;
-    const fd = new FormData();
-    fd.append("file", e.target.files[0]);
-    try {
-      const r = await apiFetch<any>(`/api/v1/operations/${selectedOp.id}/wagons/import-excel`, { method: "POST", body: fd });
-      setMsg(`Imported ${r.imported} wagons.`);
       await loadSelected(selectedOp.id);
     } catch (e: any) {
       setErr(e.message);
@@ -362,11 +350,9 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({ kind, user, mast
           <div className="bg-white rounded-xl border border-slate-200 p-4 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h4 className="text-sm font-bold text-slate-800">Railway Wagons ({wagons.length})</h4>
-              <label className="cursor-pointer inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-300 text-xs font-medium hover:bg-slate-50">
-                <Upload className="w-3.5 h-3.5" /> Import Excel (.xlsx)
-                <input type="file" accept=".xlsx" className="hidden" onChange={handleExcelUpload} />
-              </label>
             </div>
+            <WagonExcelImport key={selectedOp.id} operationId={selectedOp.id} locked={selectedOp.is_locked}
+              onImported={() => loadSelected(selectedOp.id)} />
             <form onSubmit={handleAddWagon} className="flex flex-wrap gap-2">
               <input required value={wagonNo} onChange={(e) => setWagonNo(e.target.value)} placeholder="Wagon No (e.g. W001)" className="h-10 px-3 rounded-lg border border-slate-300 text-sm" />
               <input type="number" inputMode="numeric" min="0" value={wagonExpBags} onChange={(e) => setWagonExpBags(e.target.value)} placeholder="Expected Bags" className="h-10 px-3 rounded-lg border border-slate-300 text-sm w-36" />
