@@ -1,3 +1,4 @@
+import { ReceiptWagonAssignment } from "../components/ReceiptWagonAssignment";
 import React, { useEffect, useState } from "react";
 import { Plus, Repeat, CheckCircle2, Activity } from "lucide-react";
 import { apiFetch } from "../services/api";
@@ -217,10 +218,21 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({ kind, user, mast
 
   const completeAssignment = async (row: any) => {
     setErr("");
+    let actual = row.planned_bags;
+    if (kind === "RECEIPT") {
+      const entered = window.prompt("Enter the actual bags handled to complete this assignment:",
+        row.actual_bags > 0 ? String(row.actual_bags) : "");
+      if (entered === null) return;
+      if (!/^\d+$/.test(entered.trim()) || !Number.isSafeInteger(Number(entered)) || Number(entered) > 2147483647) {
+        setErr("Enter the actual number of bags as a whole number.");
+        return;
+      }
+      actual = Number(entered);
+    }
     try {
       await apiFetch(`/api/v1/operations/allocations/${row.id}`, {
         method: "PATCH",
-        body: JSON.stringify({ status: "COMPLETED", actual_bags: row.planned_bags }),
+        body: JSON.stringify({ status: "COMPLETED", actual_bags: actual }),
       });
       setMsg(`Assignment completed and gang ${row.gang_code} updated.`);
       if (selectedOp) await loadSelected(selectedOp.id);
@@ -269,6 +281,39 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({ kind, user, mast
       : ["RAILWAY_DISPATCH", "ROAD_DISPATCH", "DEPOT_TO_DEPOT_TRANSFER", "OTHER_AUTHORIZED_ISSUE"];
 
   const filteredActivities = masters.activityTypes.filter((a) => a.category === kind || a.category === "BOTH");
+
+  const advancedAllocationForm = (
+            <form onSubmit={handleAllocateGang} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+              <select required value={allocGangId} onChange={(e) => setAllocGangId(e.target.value)} className="h-11 px-3 rounded-lg border border-slate-300 text-sm bg-white">
+                <option value="">Select Gang</option>
+                {gangs.map((g) => <option key={g.id} value={g.id}>{g.gang_code} ({g.availability_status})</option>)}
+              </select>
+              <select
+                multiple
+                value={allocWagonIds.map(String)}
+                onChange={(e) => setAllocWagonIds(Array.from(e.target.selectedOptions, (o) => Number(o.value)))}
+                className="h-20 px-2 py-1 rounded-lg border border-slate-300 text-xs bg-white"
+              >
+                {wagons.map((w) => <option key={w.id} value={w.id}>Wagon: {w.wagon_number}</option>)}
+              </select>
+              <select
+                multiple
+                value={allocTruckIds.map(String)}
+                onChange={(e) => setAllocTruckIds(Array.from(e.target.selectedOptions, (o) => Number(o.value)))}
+                className="h-20 px-2 py-1 rounded-lg border border-slate-300 text-xs bg-white"
+              >
+                {trucks.map((tr) => <option key={tr.id} value={tr.id}>Truck: {tr.registration_number}</option>)}
+              </select>
+              <select required value={allocActivityId} onChange={(e) => setAllocActivityId(e.target.value)} className="h-11 px-3 rounded-lg border border-slate-300 text-sm bg-white">
+                <option value="">Select Activity</option>
+                {filteredActivities.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+              </select>
+              <div className="flex flex-col gap-2">
+                <input type="number" inputMode="numeric" min="0" value={allocPlannedBags} onChange={(e) => setAllocPlannedBags(e.target.value)} placeholder="Planned Bags" className="h-10 px-3 rounded-lg border border-slate-300 text-sm" />
+                <button type="submit" className="h-10 rounded-lg bg-slate-800 text-white text-xs font-medium">Allocate Gang</button>
+              </div>
+            </form>
+  );
 
   return (
     <div className="space-y-5">
@@ -448,36 +493,16 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({ kind, user, mast
             <h4 className="text-sm font-bold text-slate-800 flex items-center gap-2">
               <Activity className="w-4 h-4 text-fci-700" /> Gang-to-Wagon &amp; Truck Allocation + Live Monitor
             </h4>
-            <form onSubmit={handleAllocateGang} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
-              <select required value={allocGangId} onChange={(e) => setAllocGangId(e.target.value)} className="h-11 px-3 rounded-lg border border-slate-300 text-sm bg-white">
-                <option value="">Select Gang</option>
-                {gangs.map((g) => <option key={g.id} value={g.id}>{g.gang_code} ({g.availability_status})</option>)}
-              </select>
-              <select
-                multiple
-                value={allocWagonIds.map(String)}
-                onChange={(e) => setAllocWagonIds(Array.from(e.target.selectedOptions, (o) => Number(o.value)))}
-                className="h-20 px-2 py-1 rounded-lg border border-slate-300 text-xs bg-white"
-              >
-                {wagons.map((w) => <option key={w.id} value={w.id}>Wagon: {w.wagon_number}</option>)}
-              </select>
-              <select
-                multiple
-                value={allocTruckIds.map(String)}
-                onChange={(e) => setAllocTruckIds(Array.from(e.target.selectedOptions, (o) => Number(o.value)))}
-                className="h-20 px-2 py-1 rounded-lg border border-slate-300 text-xs bg-white"
-              >
-                {trucks.map((tr) => <option key={tr.id} value={tr.id}>Truck: {tr.registration_number}</option>)}
-              </select>
-              <select required value={allocActivityId} onChange={(e) => setAllocActivityId(e.target.value)} className="h-11 px-3 rounded-lg border border-slate-300 text-sm bg-white">
-                <option value="">Select Activity</option>
-                {filteredActivities.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
-              </select>
-              <div className="flex flex-col gap-2">
-                <input type="number" inputMode="numeric" min="0" value={allocPlannedBags} onChange={(e) => setAllocPlannedBags(e.target.value)} placeholder="Planned Bags" className="h-10 px-3 rounded-lg border border-slate-300 text-sm" />
-                <button type="submit" className="h-10 rounded-lg bg-slate-800 text-white text-xs font-medium">Allocate Gang</button>
-              </div>
-            </form>
+            {kind === "RECEIPT" ? (
+              <>
+                <ReceiptWagonAssignment key={selectedOp.id} operation={selectedOp} wagons={wagons} gangs={gangs}
+                  trucks={trucks} activities={filteredActivities} onAssigned={() => loadSelected(selectedOp.id)} />
+                <details className="border-t border-slate-200 pt-2">
+                  <summary className="cursor-pointer text-sm font-medium text-slate-700">Advanced multi-wagon or multi-truck allocation</summary>
+                  <div className="pt-3">{advancedAllocationForm}</div>
+                </details>
+              </>
+            ) : advancedAllocationForm}
 
             {liveRows.length > 0 && (
               <div className="overflow-x-auto">
