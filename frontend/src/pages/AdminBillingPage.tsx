@@ -1,3 +1,4 @@
+import { AddContractForm } from "../components/AddContractForm";
 import React, { useEffect, useState } from "react";
 import { Download, Printer } from "lucide-react";
 import { apiFetch, downloadFile } from "../services/api";
@@ -283,8 +284,6 @@ export const BillManagementPage: React.FC<{ masters: MasterBundle }> = ({ master
 export const ContractRatePage: React.FC<{ masters: MasterBundle; onRefreshMasters: () => void }> = ({ masters, onRefreshMasters }) => {
   const [selectedContractId, setSelectedContractId] = useState<string>("");
   const [rates, setRates] = useState<any[]>([]);
-  const [contractNo, setContractNo] = useState("");
-  const [contractorId, setContractorId] = useState("");
   const [actId, setActId] = useState("");
   const [schedItem, setSchedItem] = useState("");
   const [desc, setDesc] = useState("");
@@ -302,23 +301,6 @@ export const ContractRatePage: React.FC<{ masters: MasterBundle; onRefreshMaster
   useEffect(() => {
     if (selectedContractId) loadRates(selectedContractId);
   }, [selectedContractId]);
-
-  const createContract = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const today = new Date().toISOString().slice(0, 10);
-    await apiFetch("/api/v1/contracts", {
-      method: "POST",
-      body: JSON.stringify({
-        contract_number: contractNo,
-        contractor_id: Number(contractorId),
-        commencement_date: today,
-        expiry_date: "2028-12-31",
-      }),
-    });
-    setContractNo("");
-    setMsg("Contract created.");
-    onRefreshMasters();
-  };
 
   const addRate = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -347,14 +329,7 @@ export const ContractRatePage: React.FC<{ masters: MasterBundle; onRefreshMaster
   return (
     <div className="space-y-5">
       {msg && <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-sm text-emerald-800">{msg}</div>}
-      <form onSubmit={createContract} className="bg-white rounded-xl border border-slate-200 p-4 flex flex-wrap gap-3 items-end">
-        <input required value={contractNo} onChange={(e) => setContractNo(e.target.value)} placeholder="Contract Reference Number" className="h-10 px-3 rounded-lg border text-sm" />
-        <select required value={contractorId} onChange={(e) => setContractorId(e.target.value)} className="h-10 px-3 rounded-lg border text-sm bg-white">
-          <option value="">Contractor</option>
-          {masters.contractors.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-        </select>
-        <button type="submit" className="h-10 px-4 rounded-lg bg-fci-700 text-white text-sm font-medium">Add Contract</button>
-      </form>
+      <AddContractForm masters={masters} onSaved={onRefreshMasters} />
 
       <div className="bg-white rounded-xl border border-slate-200 p-4 space-y-3">
         <div className="flex items-center gap-3">

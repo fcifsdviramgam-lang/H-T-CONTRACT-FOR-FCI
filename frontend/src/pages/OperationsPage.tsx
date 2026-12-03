@@ -30,6 +30,13 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({ kind, user, mast
   const [depotId, setDepotId] = useState("");
   const [contractorId, setContractorId] = useState("");
   const [contractId, setContractId] = useState("");
+  const [operationDate, setOperationDate] = useState(() =>
+    new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date()));
+  const eligibleContracts = masters.contracts.filter((c) => c.is_active !== false
+    && String(c.contractor_id) === contractorId
+    && (c.depot_id == null || String(c.depot_id) === depotId)
+    && operationDate >= c.commencement_date && operationDate <= c.expiry_date);
+
   const [commodityId, setCommodityId] = useState("");
   const [rakeNumber, setRakeNumber] = useState("");
   const [expectedBags, setExpectedBags] = useState("1000");
@@ -88,13 +95,17 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({ kind, user, mast
   const handleCreateOp = async (e: React.FormEvent) => {
     e.preventDefault();
     setErr("");
+    if (!eligibleContracts.some((c) => String(c.id) === contractId)) {
+      setErr("Select a valid contract for the chosen depot, contractor and operation date.");
+      return;
+    }
     try {
       const created = await apiFetch<any>("/api/v1/operations", {
         method: "POST",
         body: JSON.stringify({
           operation_kind: kind,
           operation_subtype: subtype,
-          operation_date: new Date().toISOString().slice(0, 10),
+          operation_date: operationDate,
           depot_id: Number(depotId),
           contractor_id: Number(contractorId),
           contract_id: Number(contractId),
@@ -276,17 +287,20 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({ kind, user, mast
           <select value={subtype} onChange={(e) => setSubtype(e.target.value)} className="h-11 px-3 rounded-lg border border-slate-300 text-sm bg-white">
             {subtypes.map((s) => <option key={s} value={s}>{s.replace(/_/g, " ")}</option>)}
           </select>
-          <select required value={depotId} onChange={(e) => setDepotId(e.target.value)} className="h-11 px-3 rounded-lg border border-slate-300 text-sm bg-white">
+          <select required value={depotId} onChange={(e) => { setDepotId(e.target.value); setContractId(""); }} className="h-11 px-3 rounded-lg border border-slate-300 text-sm bg-white">
             <option value="">Select Depot</option>
             {masters.depots.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
           </select>
-          <select required value={contractorId} onChange={(e) => setContractorId(e.target.value)} className="h-11 px-3 rounded-lg border border-slate-300 text-sm bg-white">
+          <select required value={contractorId} onChange={(e) => { setContractorId(e.target.value); setContractId(""); }} className="h-11 px-3 rounded-lg border border-slate-300 text-sm bg-white">
             <option value="">Select Contractor</option>
             {masters.contractors.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
           </select>
-          <select required value={contractId} onChange={(e) => setContractId(e.target.value)} className="h-11 px-3 rounded-lg border border-slate-300 text-sm bg-white">
+          <input aria-label="Operation date (IST)" type="date" required value={operationDate}
+            onChange={(e) => { setOperationDate(e.target.value); setContractId(""); }}
+            className="h-11 px-3 rounded-lg border border-slate-300 text-sm" />
+          <select aria-label="Contract" required value={contractId} onChange={(e) => setContractId(e.target.value)} className="h-11 px-3 rounded-lg border border-slate-300 text-sm bg-white">
             <option value="">Select Contract</option>
-            {masters.contracts.map((c) => <option key={c.id} value={c.id}>{c.contract_number}</option>)}
+            {eligibleContracts.map((c) => <option key={c.id} value={c.id}>{c.contract_number}</option>)}
           </select>
           <select required value={commodityId} onChange={(e) => setCommodityId(e.target.value)} className="h-11 px-3 rounded-lg border border-slate-300 text-sm bg-white">
             <option value="">Select Commodity</option>
@@ -295,6 +309,13 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({ kind, user, mast
           <input value={rakeNumber} onChange={(e) => setRakeNumber(e.target.value)} placeholder="Rake No (optional)" className="h-11 px-3 rounded-lg border border-slate-300 text-sm" />
           <input type="number" inputMode="numeric" min="0" value={expectedBags} onChange={(e) => setExpectedBags(e.target.value)} placeholder="Expected Bags" className="h-11 px-3 rounded-lg border border-slate-300 text-sm" />
           <button type="submit" className="touch-btn bg-fci-700 hover:bg-fci-800 text-white text-sm">Create Operation</button>
+          {depotId && contractorId && operationDate && !eligibleContracts.length && (
+            <p role="status" className="sm:col-span-2 lg:col-span-4 text-xs text-amber-800">
+              No active contract matches this depot, contractor and date. {user.role === "ADMIN"
+                ? "Open Masters → Add Contract and enter the awarded work order dates."
+                : "Ask the administrator to add or check the contract in Masters."}
+            </p>
+          )}
         </div>
       </form>
 
