@@ -1,0 +1,10 @@
+{
+  "name": "H&T Contract of FCI",
+  "short_name": "FCI H&T",
+  "description": "Handling & Transport Contract Management System for Food Corporation of India",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f8fafc",
+  "theme_color": "#164437",
+  "icons": []
+}

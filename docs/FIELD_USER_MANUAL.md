@@ -1,0 +1,30 @@
+# Field User Manual — H&T Contract of FCI
+
+## 1. Mobile-First Quick Access & Bilingual Mode
+- Open the application on your mobile browser (Chrome/Safari) and tap **Add to Home Screen** to install it as a PWA.
+- Switch between **English** and **हिन्दी (Hindi)** anytime using the language button in the top bar.
+- Bottom navigation provides one-tap access to **Dashboard**, **Receipt**, **Issue**, **Labour**, and **Truck**.
+
+## 2. Railway & Road Receipt Operations
+1. Open **Receipt Operation** and create a new operation (select Depot, Contractor, Contract, Commodity, Receipt Type, Rake Number, Expected Bags).
+2. Add wagons individually or upload a rake wagon list via **Import Excel (.xlsx)** (`wagon_number`, `wagon_type`, `expected_bags`, `expected_weight_mt`, `remarks`).
+3. Record handling activities in **Universal Handling Activity Entry**:
+   - Tap **Repeat Last Selection** to carry forward the previous wagon, truck, gang, and activity without retyping.
+   - Enter bags using the mobile numeric keypad.
+   - **Important Accounting Rule**: Check **Count toward Physical Stock** ONLY at the physical receipt boundary (e.g., Wagon Unloading or Direct Wagon-to-Truck). Uncheck it for subsequent internal stages (De-pilling, Truck Loading, Stacking) so 500 physical bags are never misreported as 2,000+ physical bags.
+4. Tap **Submit to Admin** once unloading and reconciliation are complete.
+
+## 3. Railway & Road Issue Operations
+1. Open **Issue Operation** and create a dispatch operation (Railway Dispatch / Road Dispatch / Depot-to-Depot Transfer).
+2. Add target railway wagons and open **Gang-to-Wagon & Truck Allocation**:
+   - Select one gang, one or multiple wagons, and one or multiple trucks (supports 1-to-1, 1-to-many, many-to-1, and many-to-many).
+   - Monitor progress live in the **Live Monitor** table (Pending / In Progress / Completed indicators).
+3. Record handling transactions and truck trips; reconcile wagon loaded bags against truck trips, then submit to Administrator.
+
+## 4. Labour & Truck Management
+- **Labour Management**: Register labourers and gangs, mark **Bulk Gang Present** attendance in one tap, and track gang productivity.
+- **Truck Management**: Register trucks (duplicates prevented automatically), log multiple trips per truck per day (conflicting active trips are blocked), and check **Truck & Wagon Reconciliation**.
+
+## 5. Offline Draft Entry & Sync
+- If mobile internet drops at a railway siding, saving a handling activity queues it locally with a unique idempotency key.
+- When connectivity returns, tap the amber **Offline Queue** badge in the top bar to synchronize safely without creating duplicates.

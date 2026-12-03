@@ -1,0 +1,27 @@
+services:
+  - type: web
+    name: h-and-t-contract-fci
+    runtime: docker
+    plan: free
+    healthCheckPath: /health
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: fci-ht-postgres
+          property: connectionString
+      - key: SECRET_KEY
+        generateValue: true
+      - key: ENVIRONMENT
+        value: production
+      - key: ACCESS_TOKEN_EXPIRE_MINUTES
+        value: "480"
+      - key: DEFAULT_ADMIN_USERNAME
+        value: admin
+      - key: DEFAULT_ADMIN_PASSWORD
+        sync: false
+
+databases:
+  - name: fci-ht-postgres
+    plan: free
+    databaseName: fci_ht_db
+    user: fci_ht_user
