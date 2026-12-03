@@ -2,10 +2,16 @@ from datetime import date
 from decimal import Decimal
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import Response
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 from app.database import get_db
 from app.models import (
+    Commodity,
+    Depot,
+    Godown,
+    HandlingActivityType,
     Operation,
+    RailwayRake,
     RailwayWagon,
     TruckTrip,
     HandlingTransaction,
@@ -28,7 +34,60 @@ def _date_range(q, column, date_from, date_to):
     return q
 
 
+_VERIFIED_VARIANTS = {
+    "rake_handling": ("Rake-Wise Verified Handling", "Rake"),
+    "commodity_handling": ("Commodity-Wise Verified Handling", "Commodity"),
+    "godown_activity": ("Godown-Wise Verified Activity", "Godown"),
+}
+
+
+def _verified_handling_report(db, report_type, date_from, date_to):
+    """Summarize verified/approved handling; never infer a physical stock movement."""
+    t = HandlingTransaction
+    rollup = db.query(t).join(Operation, Operation.id == t.operation_id).join(Depot, Depot.id == t.depot_id)
+    rollup = _date_range(rollup.filter(t.approval_status.in_(("VERIFIED", "APPROVED"))),
+                         t.transaction_date, date_from, date_to)
+    extra_columns = ()
+    extra_group = ()
+    if report_type == "rake_handling":
+        # A receipt may have several rakes. Only the wagon's recorded rake is attributable.
+        rollup = (rollup.filter(select(RailwayRake.id).where(RailwayRake.operation_id == Operation.id).correlate(Operation).exists())
+                  .outerjoin(RailwayWagon, (RailwayWagon.id == t.wagon_id) & (RailwayWagon.operation_id == t.operation_id))
+                  .outerjoin(RailwayRake, (RailwayRake.id == RailwayWagon.rake_id) & (RailwayRake.operation_id == t.operation_id)))
+        dimension = func.coalesce(RailwayRake.rake_number, "No linked rake")
+        identity = RailwayRake.id
+    elif report_type == "commodity_handling":
+        rollup = rollup.join(Commodity, Commodity.id == t.commodity_id)
+        dimension = Commodity.name
+        identity = Commodity.id
+    else:
+        rollup = rollup.outerjoin(Godown, (Godown.id == t.godown_id) & (Godown.depot_id == t.depot_id))
+        dimension = func.coalesce(Godown.godown_number, "No linked godown")
+        identity = Godown.id
+        rollup = rollup.join(HandlingActivityType, HandlingActivityType.id == t.activity_type_id)
+        extra_columns = (HandlingActivityType.name,)
+        extra_group = (HandlingActivityType.id, *extra_columns)
+
+    grouped = (rollup.with_entities(t.transaction_date, Depot.name, t.operation_kind, dimension, *extra_columns,
+                                   func.count(t.id), func.sum(t.actual_bags), func.sum(t.weight_mt))
+               .group_by(t.transaction_date, Depot.id, Depot.name, t.operation_kind, dimension, identity, *extra_group)
+               .order_by(t.transaction_date.desc(), Depot.name, Depot.id, t.operation_kind, dimension, *extra_columns,
+                         func.min(t.id)).all())
+    rows = [[d.isoformat(), depot, kind, label, *dimensions, count, bags, str(weight)]
+            for d, depot, kind, label, *dimensions, count, bags, weight in grouped]
+    title, dimension_label = _VERIFIED_VARIANTS[report_type]
+    headers = ["Date", "Depot", "Operation", dimension_label, *(["Activity"] if extra_columns else []),
+               "Transactions", "Bag-handlings", "Handling weight (MT)"]
+    totals = ["TOTAL", "", "", "", *([""] if extra_columns else []),
+              str(sum(row[-3] for row in rows)), str(sum(row[-2] for row in rows)),
+              str(sum((Decimal(row[-1]) for row in rows), Decimal(0)))]
+    return title, headers, rows, totals
+
+
 def _build_report_data(db: Session, report_type: str, date_from: date | None, date_to: date | None):
+    if report_type in _VERIFIED_VARIANTS:
+        return _verified_handling_report(db, report_type, date_from, date_to)
+
     if report_type in ("daily_receipt", "daily_issue"):
         kind = "RECEIPT" if report_type == "daily_receipt" else "ISSUE"
         q = db.query(Operation).filter(Operation.operation_kind == kind)
@@ -187,6 +246,8 @@ def export_report(
 ):
     title, headers, rows, totals = _filtered_report_data(db, report_type, date_from, date_to, search)
     meta = [[f"Period: {date_from.isoformat() if date_from else 'All'} to {date_to.isoformat() if date_to else 'All'}", f"Total Records: {len(rows)}"]]
+    if report_type in _VERIFIED_VARIANTS:
+        meta.append(["Verified/approved handling only", "Bag-handlings are not physical stock"])
     if fmt.lower() == "pdf":
         data = generate_table_pdf(title=f"H&T Contract of FCI — {title}", subtitle="Management Information System Report", metadata_rows=meta, headers=headers, rows=rows, totals_row=totals)
         return Response(content=data, media_type="application/pdf", headers={"Content-Disposition": f'attachment; filename="{report_type}.pdf"'})
