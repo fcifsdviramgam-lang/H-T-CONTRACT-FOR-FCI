@@ -5,8 +5,9 @@ Work branch: `testing/fci-complete-audit`, based on `6e8f333`.
 ## Release gates
 
 - Production has not been modified by this audit.
-- User will upload the MTF and provide a verified production backup location.
-- Actual contract/SOR/format verification is pending those documents.
+- User supplied the 24 April 2025 Gandhidham MTF and confirmed it governs.
+- Awarded quote/order/dates, completed financial mapping, official formats and
+  a verified production backup location remain pending.
 - Production deployment is prohibited until backup and restoration verification.
 - All operational, financial, security and destructive tests use disposable local databases.
 
@@ -54,7 +55,8 @@ Work branch: `testing/fci-complete-audit`, based on `6e8f333`.
 
 ## Remaining release gates
 
-- Await MTF/SOR/formats and contractual verification.
+- See `MTF_GANDHIDHAM_REVIEW.md`: published SOR and clauses are reviewed;
+  award/order/dates and the remaining contract-specific implementation are pending.
 - Await verified production backup location and actual restore verification.
 - Review the branch/PR; no merge, production migration or deployment until gates pass.
 - Physical device/Safari and printer acceptance remain unexecuted.

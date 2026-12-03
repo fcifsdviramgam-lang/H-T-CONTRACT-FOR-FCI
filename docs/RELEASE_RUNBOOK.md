@@ -3,8 +3,10 @@
 ## Current hold
 
 The user requires a verified production backup before database changes and
-deployment. They will provide a location and upload the MTF. Neither is yet
-available. Do not merge this branch into auto-deploying `main`, trigger a Render
+deployment. The Gandhidham MTF has now been supplied and confirmed as governing;
+see `MTF_GANDHIDHAM_REVIEW.md`. Award details, remaining financial mapping and
+the verified production backup/restore evidence are still pending.
+Do not merge this branch into auto-deploying `main`, trigger a Render
 deployment or run migrations against production while these gates remain open.
 
 Production: https://h-and-t-contract-fci-un0p.onrender.com
@@ -13,7 +15,8 @@ Render service: `srv-dc8jdju7bikc738nu8b0` in the confirmed workspace
 
 ## Before release
 
-1. Obtain the approved MTF, SOR/tender acceptance, amendments and actual
+1. Use the reviewed Gandhidham MTF; obtain the accepted price bid/order,
+   amendments and actual
    workslip/bill formats. Reconcile activity mappings, percentage modes,
    quantities, GST/TDS, deductions, approvals and layouts. Record any changes
    and rerun affected tests. Do not substitute illustrative test rates.

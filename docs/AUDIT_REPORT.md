@@ -9,10 +9,13 @@ Baseline production source: `6e8f333c995a04d2068cbc0e5337f8f77d430312`.
 disposable local QA databases only. Production has received no test entries,
 financial approvals, schema changes or deployment from this audit.
 
-The user said they will upload the MTF and provide a verified backup location.
-Neither has been supplied at report preparation. The local restore rehearsal
-does **not** verify a production backup. Contractual acceptance and release
-therefore remain incomplete, even when the software checks below pass.
+The user has now supplied the 84-page Gandhidham MTF dated 24 April 2025 and
+confirmed it is the governing reference. See the
+[MTF follow-up review](MTF_GANDHIDHAM_REVIEW.md) for cited rules, the narrow
+unit fixes and additional financial mapping required. The awarded percentage,
+acceptance/work order and effective dates remain pending. A verified production
+backup location has not been supplied; the local restore rehearsal does **not**
+verify a production backup. Contractual acceptance and release remain incomplete.
 
 Existing production URL: https://h-and-t-contract-fci-un0p.onrender.com
 The existing `/health` endpoint returned `status: ok`; this is a public,
@@ -32,7 +35,12 @@ are listed individually in [browser.json](audit-evidence/browser.json).
 API-handler coverage means the handler body was reached; it does not mean every
 branch or business rule was exhaustively proven.
 
-| Final check | Result |
+The following table records the completed **pre-MTF audit run**. Current MTF
+follow-up validation is recorded separately in
+[mtf-follow-up.json](audit-evidence/mtf-follow-up.json); receipt of the MTF does
+not turn the earlier synthetic checks into contractual acceptance.
+
+| Pre-MTF audit check | Recorded result |
 |---|---|
 | PostgreSQL backend | 69 passed, 0 failed |
 | SQLite backend | 68 passed, 0 failed, 1 PostgreSQL-only skip |
@@ -168,6 +176,11 @@ The following require approved documents and FCI confirmation before acceptance:
    not determine wages. Automatic CUSTOM-unit billing is blocked pending an
    explicit approved quantity rule.
 
+The MTF receipt and percentage meaning are now verified against pages 15/81/83.
+The follow-up review identifies inclusive-GST, weight/height variants, item 7
+slabs and item-specific bundling as financial mapping gaps that must be resolved
+before release. It supersedes any earlier “MTF not supplied” status.
+
 ## Database migration, backup and rollback
 
 [migration-restore.json](audit-evidence/migration-restore.json) records two
@@ -265,5 +278,6 @@ and dataset rehearsal. The browser script must target a disposable
 this public repository.
 
 Code commit: [`257b7d420ed3976e40173a158c82bf998a694514`](https://github.com/fcifsdviramgam-lang/H-T-CONTRACT-FOR-FCI/commit/257b7d420ed3976e40173a158c82bf998a694514).
+MTF unit follow-up: [`00cb9f2ac5823307aa5ae55d6022b3c4927c0fe1`](https://github.com/fcifsdviramgam-lang/H-T-CONTRACT-FOR-FCI/commit/00cb9f2ac5823307aa5ae55d6022b3c4927c0fe1).
 The report and sanitized evidence are committed separately; review the draft PR
 before release.
