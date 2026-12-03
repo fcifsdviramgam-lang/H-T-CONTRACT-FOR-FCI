@@ -1,3 +1,4 @@
+import { WorkslipPhotoBill } from "../components/WorkslipPhotoBill";
 import { AddContractForm } from "../components/AddContractForm";
 import React, { useEffect, useState } from "react";
 import { Download, Printer } from "lucide-react";
@@ -202,6 +203,7 @@ export const BillManagementPage: React.FC<{ masters: MasterBundle }> = ({ master
     <div className="space-y-5">
       {msg && <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-sm text-emerald-800">{msg}</div>}
       {err && <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-sm text-red-700">{err}</div>}
+      <WorkslipPhotoBill onGenerated={load} />
       <form onSubmit={generateBill} className="bg-white rounded-xl border border-slate-200 p-4 space-y-3">
         <h3 className="text-sm font-bold text-slate-800">Generate Contractor Bill from Approved Unbilled Workslips</h3>
         <div className="grid grid-cols-1 sm:grid-cols-3 lg:grid-cols-5 gap-3">

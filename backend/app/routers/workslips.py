@@ -314,7 +314,7 @@ def transition_workslip_status(
     admin: User = Depends(require_admin),
     db: Session = Depends(get_db),
 ):
-    ws = db.query(Workslip).filter(Workslip.id == workslip_id).first()
+    ws = db.query(Workslip).filter(Workslip.id == workslip_id).with_for_update().first()
     if not ws:
         raise HTTPException(status_code=404, detail="Workslip not found.")
 
