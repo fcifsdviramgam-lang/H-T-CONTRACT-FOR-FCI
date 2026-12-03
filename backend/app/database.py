@@ -1,4 +1,5 @@
-from sqlalchemy import create_engine, event
+from sqlalchemy import create_engine, event, text
+from fastapi import Depends, Request
 from sqlalchemy.orm import sessionmaker, declarative_base
 from app.config import get_settings
 
@@ -30,5 +31,19 @@ def get_db():
     db = SessionLocal()
     try:
         yield db
+    except Exception:
+        db.rollback()
+        raise
     finally:
         db.close()
+
+
+def protect_writes(request: Request, db=Depends(get_db)):
+    """Serialize operational writes across instances without blocking read-only traffic.
+
+    The transaction-scoped lock protects count-based document numbering and
+    multi-record eligibility checks. PostgreSQL releases it on commit/rollback.
+    SQLite remains a development/test backend; production uses PostgreSQL.
+    """
+    if request.method not in ("GET", "HEAD", "OPTIONS") and db.bind.dialect.name == "postgresql":
+        db.execute(text("SELECT pg_advisory_xact_lock(1263098196)"))

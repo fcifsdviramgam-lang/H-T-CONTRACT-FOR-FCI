@@ -1,3 +1,5 @@
+import { localDate } from "../services/format";
+import { SafeForm } from "../components/SafeForm";
 import React, { useEffect, useState } from "react";
 import { apiFetch } from "../services/api";
 import { MasterBundle } from "../types";
@@ -57,7 +59,7 @@ export const LabourManagementPage: React.FC<{ masters: MasterBundle }> = ({ mast
   const bulkAttend = async (gid: number) => {
     const r = await apiFetch<any>("/api/v1/labour/attendance/bulk", {
       method: "POST",
-      body: JSON.stringify({ attendance_date: new Date().toISOString().slice(0, 10), shift: "DAY", gang_id: gid, status: "PRESENT" }),
+      body: JSON.stringify({ attendance_date: localDate(), shift: "DAY", gang_id: gid, status: "PRESENT" }),
     });
     setMsg(`Marked ${r.marked_count} labourers PRESENT for gang.`);
   };
@@ -66,7 +68,7 @@ export const LabourManagementPage: React.FC<{ masters: MasterBundle }> = ({ mast
     <div className="space-y-5">
       {msg && <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-sm text-emerald-800">{msg}</div>}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        <form onSubmit={createGang} className="bg-white rounded-xl border border-slate-200 p-4 space-y-3">
+        <SafeForm onSubmit={createGang} className="bg-white rounded-xl border border-slate-200 p-4 space-y-3">
           <h3 className="text-sm font-bold text-slate-800">Create Labour Gang</h3>
           <div className="grid grid-cols-2 gap-2">
             <input required value={gangCode} onChange={(e) => setGangCode(e.target.value)} placeholder="Gang Code (e.g. G001)" className="h-10 px-3 rounded-lg border text-sm" />
@@ -78,9 +80,9 @@ export const LabourManagementPage: React.FC<{ masters: MasterBundle }> = ({ mast
             <input type="number" min="0" value={labourCount} onChange={(e) => setLabourCount(e.target.value)} placeholder="Labour Count" className="h-10 px-3 rounded-lg border text-sm" />
           </div>
           <button type="submit" className="touch-btn bg-fci-700 text-white text-sm">Save Gang</button>
-        </form>
+        </SafeForm>
 
-        <form onSubmit={createLabourer} className="bg-white rounded-xl border border-slate-200 p-4 space-y-3">
+        <SafeForm onSubmit={createLabourer} className="bg-white rounded-xl border border-slate-200 p-4 space-y-3">
           <h3 className="text-sm font-bold text-slate-800">Register Labourer</h3>
           <div className="grid grid-cols-2 gap-2">
             <input required value={labCode} onChange={(e) => setLabCode(e.target.value)} placeholder="Labour ID" className="h-10 px-3 rounded-lg border text-sm" />
@@ -95,7 +97,7 @@ export const LabourManagementPage: React.FC<{ masters: MasterBundle }> = ({ mast
             </select>
           </div>
           <button type="submit" className="touch-btn bg-slate-800 text-white text-sm">Register Labourer</button>
-        </form>
+        </SafeForm>
       </div>
 
       <div className="bg-white rounded-xl border border-slate-200 p-4">
@@ -225,7 +227,7 @@ export const TruckManagementPage: React.FC<{ masters: MasterBundle }> = ({ maste
       const r = await apiFetch<any>("/api/v1/trucks/trips", {
         method: "POST",
         body: JSON.stringify({
-          trip_date: new Date().toISOString().slice(0, 10),
+          trip_date: localDate(),
           truck_id: Number(tripTruckId),
           operation_id: Number(tripOpId),
           commodity_id: Number(tripCommId),
@@ -246,19 +248,26 @@ export const TruckManagementPage: React.FC<{ masters: MasterBundle }> = ({ maste
   };
 
   const completeTrip = async (tr: any) => {
+    const answer = window.prompt(`Actual bags unloaded for ${tr.trip_number}:`, String(tr.bags_unloaded || 0));
+    if (answer === null) return;
+    const actual = Number(answer);
+    if (!answer.trim() || !Number.isInteger(actual) || actual < 0) { setErr("Enter a whole, non-negative actual unloaded bag count."); return; }
+    setErr("");
+    try {
     await apiFetch(`/api/v1/trucks/trips/${tr.id}`, {
       method: "PATCH",
-      body: JSON.stringify({ bags_unloaded: tr.bags_loaded, status: "TRIP_COMPLETED" }),
+      body: JSON.stringify({ bags_unloaded: actual, status: "TRIP_COMPLETED", expected_updated_at: tr.updated_at }),
     });
     setMsg(`Trip ${tr.trip_number} marked completed.`);
-    load();
+    await load();
+    } catch (cause: any) { setErr(cause.message); }
   };
 
   return (
     <div className="space-y-5">
       {msg && <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-sm text-emerald-800">{msg}</div>}
       {err && <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-sm text-red-700">{err}</div>}
-      <form onSubmit={registerTruck} className="bg-white rounded-xl border border-slate-200 p-4 flex flex-wrap gap-3 items-end">
+      <SafeForm onSubmit={registerTruck} className="bg-white rounded-xl border border-slate-200 p-4 flex flex-wrap gap-3 items-end">
         <div>
           <label className="block text-xs font-medium text-slate-600 mb-1">Registration Number</label>
           <input required value={regNo} onChange={(e) => setRegNo(e.target.value)} placeholder="GJ02XX1234" className="h-10 px-3 rounded-lg border text-sm" />
@@ -275,9 +284,9 @@ export const TruckManagementPage: React.FC<{ masters: MasterBundle }> = ({ maste
           </select>
         </div>
         <button type="submit" className="touch-btn bg-fci-700 text-white text-sm">Register Truck</button>
-      </form>
+      </SafeForm>
 
-      <form onSubmit={logTrip} className="bg-white rounded-xl border border-slate-200 p-4 space-y-3">
+      <SafeForm onSubmit={logTrip} className="bg-white rounded-xl border border-slate-200 p-4 space-y-3">
         <h3 className="text-sm font-bold text-slate-800">Log Truck Trip</h3>
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
           <select required value={tripTruckId} onChange={(e) => setTripTruckId(e.target.value)} className="h-10 px-2 rounded-lg border text-sm bg-white">
@@ -298,7 +307,7 @@ export const TruckManagementPage: React.FC<{ masters: MasterBundle }> = ({ maste
           <input type="number" inputMode="numeric" min="0" value={tripUnloaded} onChange={(e) => setTripUnloaded(e.target.value)} placeholder="Bags Unloaded" className="h-10 px-3 rounded-lg border text-sm" />
           <button type="submit" className="touch-btn bg-slate-800 text-white text-sm">Save Trip</button>
         </div>
-      </form>
+      </SafeForm>
 
       <div className="bg-white rounded-xl border border-slate-200 p-4">
         <h3 className="text-sm font-bold text-slate-800 mb-2">Truck Trips ({trips.length})</h3>

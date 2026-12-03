@@ -141,7 +141,7 @@ export const Layout: React.FC<LayoutProps> = ({
 
       {/* Mobile Bottom Navigation */}
       <nav className="no-print md:hidden fixed bottom-0 inset-x-0 z-30 bg-white border-t border-slate-200 flex overflow-x-auto">
-        {tabs.slice(0, 5).map((item) => {
+        {tabs.map((item) => {
           const Icon = item.icon;
           const active = activeTab === item.id;
           return (
@@ -153,7 +153,7 @@ export const Layout: React.FC<LayoutProps> = ({
               }`}
             >
               <Icon className="w-5 h-5 mb-0.5" />
-              <span className="truncate max-w-[68px]">{t(lang, item.labelKey).split(" ")[0]}</span>
+              <span className="truncate max-w-[68px]">{t(lang, item.labelKey)}</span>
             </button>
           );
         })}

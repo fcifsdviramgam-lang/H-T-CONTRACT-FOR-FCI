@@ -1,3 +1,4 @@
+import { SafeForm } from "./components/SafeForm";
 import React, { useEffect, useState } from "react";
 import { apiFetch, getToken, setToken, syncOfflineQueue } from "./services/api";
 import { getOfflineQueue } from "./services/offlineQueue";
@@ -52,34 +53,45 @@ export default function App() {
     apiFetch<AuthUser>("/api/v1/auth/me")
       .then((u) => {
         setUser(u);
-        return loadMasters();
+        if (!u.must_change_password) return loadMasters();
       })
       .catch(() => setToken(null))
       .finally(() => setCheckingAuth(false));
   }, []);
 
+  useEffect(() => {
+    const expired = () => { setUser(null); setMasters(EMPTY_MASTERS); setActiveTab("dashboard"); };
+    window.addEventListener("fci:session-expired", expired);
+    return () => window.removeEventListener("fci:session-expired", expired);
+  }, []);
+
   const handleLogin = async (u: AuthUser) => {
     setUser(u);
-    await loadMasters();
+    setOfflineCount(getOfflineQueue().length);
+    if (!u.must_change_password) await loadMasters();
   };
 
   const handleLogout = () => {
     setToken(null);
     setUser(null);
     setActiveTab("dashboard");
+    setMasters(EMPTY_MASTERS);
+    setOfflineCount(getOfflineQueue().length);
   };
 
   const handleForcedPasswordChange = async (e: React.FormEvent) => {
     e.preventDefault();
     setPwdErr("");
     try {
-      await apiFetch("/api/v1/auth/change-password", {
+      const changed = await apiFetch<{ access_token: string }>("/api/v1/auth/change-password", {
         method: "POST",
         body: JSON.stringify({ current_password: curPwd, new_password: newPwd }),
       });
+      setToken(changed.access_token);
       setCurPwd("");
       setNewPwd("");
       setUser((prev) => (prev ? { ...prev, must_change_password: false } : null));
+      await loadMasters();
     } catch (err: any) {
       setPwdErr(err.message);
     }
@@ -106,14 +118,14 @@ export default function App() {
   if (user.must_change_password) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-slate-100 p-4">
-        <form onSubmit={handleForcedPasswordChange} className="w-full max-w-md bg-white rounded-2xl border border-slate-200 p-6 space-y-4">
+        <SafeForm onSubmit={handleForcedPasswordChange} className="w-full max-w-md bg-white rounded-2xl border border-slate-200 p-6 space-y-4">
           <h2 className="text-lg font-bold text-slate-900">Change Temporary Password</h2>
           <p className="text-xs text-slate-600">For security, please set a new password (minimum 8 characters) before continuing.</p>
           {pwdErr && <div className="p-2.5 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700">{pwdErr}</div>}
           <input required type="password" value={curPwd} onChange={(e) => setCurPwd(e.target.value)} placeholder="Current Temporary Password" className="w-full h-11 px-3 rounded-lg border text-sm" />
           <input required type="password" minLength={8} value={newPwd} onChange={(e) => setNewPwd(e.target.value)} placeholder="New Password (8+ characters)" className="w-full h-11 px-3 rounded-lg border text-sm" />
           <button type="submit" className="touch-btn w-full bg-fci-700 text-white text-sm">Update Password</button>
-        </form>
+        </SafeForm>
       </div>
     );
   }
@@ -131,10 +143,10 @@ export default function App() {
     >
       {activeTab === "dashboard" && <DashboardPage user={user} masters={masters} lang={lang} />}
       {activeTab === "receipt" && (
-        <OperationsPage kind="RECEIPT" user={user} masters={masters} lang={lang} onOfflineQueued={() => setOfflineCount(getOfflineQueue().length)} />
+        <OperationsPage key={`receipt-${user.id}`} kind="RECEIPT" user={user} masters={masters} lang={lang} onOfflineQueued={() => setOfflineCount(getOfflineQueue().length)} />
       )}
       {activeTab === "issue" && (
-        <OperationsPage kind="ISSUE" user={user} masters={masters} lang={lang} onOfflineQueued={() => setOfflineCount(getOfflineQueue().length)} />
+        <OperationsPage key={`issue-${user.id}`} kind="ISSUE" user={user} masters={masters} lang={lang} onOfflineQueued={() => setOfflineCount(getOfflineQueue().length)} />
       )}
       {activeTab === "labour" && <LabourManagementPage masters={masters} />}
       {activeTab === "truck" && <TruckManagementPage masters={masters} />}

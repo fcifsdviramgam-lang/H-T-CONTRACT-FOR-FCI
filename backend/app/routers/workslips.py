@@ -1,10 +1,10 @@
 from datetime import datetime, date
 from decimal import Decimal
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request, Query
 from fastapi.responses import Response
 from sqlalchemy import func, or_
-from sqlalchemy.orm import Session
-from app.database import get_db
+from sqlalchemy.orm import Session, joinedload, selectinload
+from app.database import get_db, protect_writes
 from app.models import (
     Workslip,
     WorkslipItem,
@@ -20,8 +20,10 @@ from app.security import require_admin, get_client_ip
 from app.services.billing import calculate_line_amount
 from app.services.exports import generate_table_pdf, generate_table_excel
 from app.services.audit import write_audit_log
+from app.services.idempotency import validate_replay
+from app.services.validation import validate_contract_context
 
-router = APIRouter(prefix="/api/v1/workslips", tags=["Workslip Management"])
+router = APIRouter(dependencies=[Depends(protect_writes)], prefix="/api/v1/workslips", tags=["Workslip Management"])
 
 
 def _find_applicable_rate(db: Session, contract_id: int, activity_type_id: int, txn_date: date) -> ContractRate | None:
@@ -31,6 +33,7 @@ def _find_applicable_rate(db: Session, contract_id: int, activity_type_id: int, 
             ContractRate.contract_id == contract_id,
             ContractRate.activity_type_id == activity_type_id,
             ContractRate.is_billable == True,
+            or_(ContractRate.is_active == True, ContractRate.effective_to.isnot(None)),
             ContractRate.effective_from <= txn_date,
             or_(ContractRate.effective_to.is_(None), ContractRate.effective_to >= txn_date),
         )
@@ -94,11 +97,13 @@ def _serialize_workslip(w: Workslip) -> dict:
 
 
 @router.get("")
-def list_workslips(status: str | None = None, admin: User = Depends(require_admin), db: Session = Depends(get_db)):
-    q = db.query(Workslip)
+def list_workslips(status: str | None = None, limit: int = Query(default=200, ge=1, le=1000), offset: int = Query(default=0, ge=0), search: str | None = None, admin: User = Depends(require_admin), db: Session = Depends(get_db)):
+    q = db.query(Workslip).options(joinedload(Workslip.contractor), joinedload(Workslip.contract), joinedload(Workslip.depot), selectinload(Workslip.items).joinedload(WorkslipItem.activity_type))
     if status:
         q = q.filter(Workslip.status == status.upper())
-    return [_serialize_workslip(w) for w in q.order_by(Workslip.id.desc()).all()]
+    if search:
+        q = q.filter(Workslip.workslip_number.ilike(f"%{search}%"))
+    return [_serialize_workslip(w) for w in q.order_by(Workslip.id.desc()).offset(offset).limit(limit).all()]
 
 
 @router.post("/generate", status_code=201)
@@ -111,11 +116,14 @@ def generate_workslip(
     if payload.idempotency_key:
         existing = db.query(Workslip).filter(Workslip.idempotency_key == payload.idempotency_key).first()
         if existing:
+            validate_replay(existing, admin.id, "prepared_by_id", {"contract_id": payload.contract_id, "contractor_id": payload.contractor_id, "depot_id": payload.depot_id, "workslip_date": payload.workslip_date, "operation_id": payload.operation_id})
             return _serialize_workslip(existing)
 
     contract = db.query(Contract).filter(Contract.id == payload.contract_id).first()
     if not contract:
         raise HTTPException(status_code=404, detail="Contract not found.")
+    if not contract.is_active or contract.contractor_id != payload.contractor_id or contract.depot_id not in (None, payload.depot_id):
+        raise HTTPException(status_code=400, detail="Workslip contractor/depot does not match an active contract.")
 
     q = db.query(HandlingTransaction).filter(
         HandlingTransaction.contractor_id == payload.contractor_id,
@@ -124,6 +132,9 @@ def generate_workslip(
     )
     if payload.operation_id:
         q = q.filter(HandlingTransaction.operation_id == payload.operation_id)
+    q = q.join(Operation, Operation.id == HandlingTransaction.operation_id).filter(Operation.contract_id == contract.id, Operation.status != "CANCELLED")
+    if payload.operation_kind.upper() != "COMBINED":
+        q = q.filter(HandlingTransaction.operation_kind == payload.operation_kind.upper())
     if payload.period_from:
         q = q.filter(HandlingTransaction.transaction_date >= payload.period_from)
     if payload.period_to:
@@ -131,9 +142,19 @@ def generate_workslip(
     if payload.transaction_ids:
         q = q.filter(HandlingTransaction.id.in_(payload.transaction_ids))
 
-    txns = q.order_by(HandlingTransaction.id.asc()).all()
+    txns = q.options(joinedload(HandlingTransaction.operation), joinedload(HandlingTransaction.activity_type), joinedload(HandlingTransaction.wagon), joinedload(HandlingTransaction.truck)).order_by(HandlingTransaction.id.asc()).all()
     if not txns:
         raise HTTPException(status_code=400, detail="No verified/approved handling transactions found for selection.")
+    if len({t.commodity_id for t in txns}) > 1:
+        raise HTTPException(status_code=400, detail="Generate separate workslips for different commodities.")
+    if payload.transaction_ids and set(payload.transaction_ids) != {t.id for t in txns}:
+        raise HTTPException(status_code=400, detail="Selection contains ineligible or out-of-scope transactions.")
+    for txn in txns:
+        if not contract.commencement_date <= txn.transaction_date <= contract.expiry_date:
+            raise HTTPException(status_code=400, detail="Source date is outside contract validity.")
+
+    used_quantities = dict(db.query(WorkslipTransactionLink.handling_transaction_id, func.sum(WorkslipTransactionLink.included_bags)).filter(WorkslipTransactionLink.handling_transaction_id.in_([t.id for t in txns]), WorkslipTransactionLink.is_active == True).group_by(WorkslipTransactionLink.handling_transaction_id).all())
+    rate_cache = {}
 
     # Check duplicate inclusion & composite double-billing protection scoped per (operation_id, wagon_id)
     eligible_entries = []
@@ -145,10 +166,21 @@ def generate_workslip(
             scope = (t.operation_id, t.wagon_id)
             composite_excludes_by_scope.setdefault(scope, set()).update(t.activity_type.excludes_activity_codes or [])
 
+    # Separate workslips must obey the same configured composite exclusions.
+    existing_claims = db.query(HandlingTransaction).join(
+        WorkslipTransactionLink, WorkslipTransactionLink.handling_transaction_id == HandlingTransaction.id
+    ).filter(
+        WorkslipTransactionLink.is_active == True,
+        HandlingTransaction.operation_id.in_({t.operation_id for t in txns}),
+    ).options(joinedload(HandlingTransaction.activity_type)).all()
+    for claimed in existing_claims:
+        if claimed.activity_type and claimed.activity_type.is_composite:
+            composite_excludes_by_scope.setdefault((claimed.operation_id, claimed.wagon_id), set()).update(claimed.activity_type.excludes_activity_codes or [])
+
     for t in txns:
         if t.operation and t.operation.contract_id != contract.id:
             continue
-        rem = _remaining_eligible_bags(db, t)
+        rem = max(0, t.actual_bags - int(used_quantities.get(t.id, 0)))
         if rem <= 0:
             if payload.transaction_ids and t.id in payload.transaction_ids:
                 raise HTTPException(
@@ -166,10 +198,32 @@ def generate_workslip(
                     detail=f"Partial quantity {requested_bags} exceeds remaining eligible quantity ({rem}) for {t.transaction_code}.",
                 )
 
-        rate = _find_applicable_rate(db, contract.id, t.activity_type_id, t.transaction_date)
+        rate_key = (t.activity_type_id, t.transaction_date)
+        if rate_key not in rate_cache:
+            rate_cache[rate_key] = _find_applicable_rate(db, contract.id, t.activity_type_id, t.transaction_date)
+        rate = rate_cache[rate_key]
         if not rate:
             # Activity is not separately billable under this contract
             continue
+        if t.activity_type and t.activity_type.is_composite:
+            excluded = set(t.activity_type.excludes_activity_codes or [])
+            for claimed in existing_claims:
+                if (claimed.operation_id, claimed.wagon_id) != (t.operation_id, t.wagon_id) or not claimed.activity_type or claimed.activity_type.code not in excluded:
+                    continue
+                claimed_rate = _find_applicable_rate(db, contract.id, claimed.activity_type_id, claimed.transaction_date)
+                if not claimed_rate or not claimed_rate.allow_with_composite:
+                    raise HTTPException(status_code=409, detail="An excluded component is already included in an active workslip. Review or cancel that claim before including its composite activity.")
+        if rate.unit_of_measurement == "CUSTOM":
+            raise HTTPException(status_code=400, detail="Custom billing units require an approved explicit quantity rule before automatic generation.")
+        if rate.unit_of_measurement == "PER_MT_KM" and (t.distance_km is None or t.distance_km <= 0):
+            raise HTTPException(status_code=400, detail="A positive verified distance is required for MT-km billing.")
+        reference = {"PER_WAGON": "wagon_id", "PER_TRUCK": "truck_id", "PER_TRIP": "truck_trip_id"}.get(rate.unit_of_measurement)
+        if reference:
+            if getattr(t, reference) is None or requested_bags != t.actual_bags:
+                raise HTTPException(status_code=400, detail="Count-based billing requires a linked unit and its full source quantity.")
+            prior = db.query(WorkslipTransactionLink.id).join(HandlingTransaction, HandlingTransaction.id == WorkslipTransactionLink.handling_transaction_id).join(WorkslipItem, WorkslipItem.id == WorkslipTransactionLink.workslip_item_id).filter(WorkslipTransactionLink.is_active == True, HandlingTransaction.operation_id == t.operation_id, getattr(HandlingTransaction, reference) == getattr(t, reference), WorkslipItem.contract_rate_id == rate.id).first()
+            if prior:
+                raise HTTPException(status_code=409, detail="This count-based unit is already included in an active workslip.")
 
         if t.activity_type and t.activity_type.code in composite_excludes_by_scope.get((t.operation_id, t.wagon_id), set()) and not rate.allow_with_composite:
             # Prevent double billing of composite + individual sub-activity
@@ -213,15 +267,16 @@ def generate_workslip(
     db.flush()
 
     # Group eligible entries by (activity_type_id, contract_rate_id)
-    grouped: dict[tuple[int, int], list] = {}
+    grouped: dict[tuple, list] = {}
     for t, inc_bags, rate in eligible_entries:
-        grouped.setdefault((t.activity_type_id, rate.id), []).append((t, inc_bags, rate))
+        distance = t.distance_km if rate.unit_of_measurement == "PER_MT_KM" else None
+        grouped.setdefault((t.activity_type_id, rate.id, distance), []).append((t, inc_bags, rate))
 
     total_bags = 0
     total_wt = Decimal("0.0000")
     total_amt = Decimal("0.00")
 
-    for (_act_id, _rate_id), group in grouped.items():
+    for (_act_id, _rate_id, _distance), group in grouped.items():
         rate: ContractRate = group[0][2]
         grp_bags = 0
         grp_wt = Decimal("0.0000")
@@ -240,13 +295,15 @@ def generate_workslip(
             if t.truck:
                 trucks.add(t.truck.registration_number)
 
+        count_reference = {"PER_WAGON": "wagon_id", "PER_TRUCK": "truck_id", "PER_TRIP": "truck_trip_id"}.get(rate.unit_of_measurement)
+        count = len({getattr(t, count_reference) for t, _, _ in group}) if count_reference else len(group)
         qty, amt = calculate_line_amount(
             unit_of_measurement=rate.unit_of_measurement,
             bags=grp_bags,
             weight_mt=grp_wt,
             rate=rate.effective_rate,
             distance_km=grp_dist if grp_dist > 0 else None,
-            count_units=Decimal(len(group)),
+            count_units=Decimal(count),
             rounding_rule=contract.rounding_rule,
         )
 
@@ -322,6 +379,12 @@ def transition_workslip_status(
     valid = {"DRAFT", "SUBMITTED", "UNDER_VERIFICATION", "RETURNED", "VERIFIED", "APPROVED", "CANCELLED"}
     if new_status not in valid:
         raise HTTPException(status_code=400, detail="Invalid workslip status.")
+    if ws.status == "CANCELLED":
+        raise HTTPException(status_code=409, detail="Cancelled workslips cannot be reopened with released source links. Generate a new revision.")
+    if ws.status == "APPROVED" and new_status not in ("APPROVED", "CANCELLED"):
+        raise HTTPException(status_code=409, detail="Cancel the approved workslip with a recorded reason and generate a new revision.")
+    if ws.status == "APPROVED" and new_status == "CANCELLED" and not payload.reason:
+        raise HTTPException(status_code=400, detail="Cancelling an approved workslip requires a recorded reason.")
 
     if ws.status == "INCLUDED_IN_BILL":
         raise HTTPException(status_code=409, detail="Workslip is already included in a contractor bill and cannot be altered.")
@@ -413,15 +476,15 @@ def export_workslip_excel(workslip_id: int, admin: User = Depends(require_admin)
             it.description,
             it.unit_of_measurement,
             it.bags_count,
-            float(it.weight_mt),
-            float(it.applicable_rate),
-            float(it.calculated_amount),
+            str(it.weight_mt),
+            str(it.applicable_rate),
+            str(it.calculated_amount),
             it.wagon_summary or "-",
             it.truck_summary or "-",
         ]
         for it in ws.items
     ]
-    totals = ["TOTAL", "", "", ws.total_bags, float(ws.total_weight_mt), "", float(ws.total_amount), "", ""]
+    totals = ["TOTAL", "", "", ws.total_bags, str(ws.total_weight_mt), "", str(ws.total_amount), "", ""]
     xlsx_bytes = generate_table_excel(
         sheet_title="Workslip",
         title=f"FCI H&T Workslip - {ws.workslip_number}",

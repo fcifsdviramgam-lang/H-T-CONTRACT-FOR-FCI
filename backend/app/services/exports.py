@@ -1,4 +1,5 @@
 import io
+from html import escape
 from datetime import datetime
 from typing import List, Dict, Any
 from openpyxl import Workbook
@@ -43,8 +44,8 @@ def generate_table_pdf(
     cell_style = ParagraphStyle("CellCustom", parent=styles["Normal"], fontSize=8, leading=10)
 
     story = [
-        Paragraph(title, title_style),
-        Paragraph(subtitle, sub_style),
+        Paragraph(escape(title), title_style),
+        Paragraph(escape(subtitle), sub_style),
     ]
 
     if metadata_rows:
@@ -64,11 +65,11 @@ def generate_table_pdf(
         )
         story.extend([meta_tbl, Spacer(1, 8)])
 
-    table_data = [[Paragraph(f"<b>{h}</b>", cell_style) for h in headers]]
+    table_data = [[Paragraph(f"<b>{escape(str(h))}</b>", cell_style) for h in headers]]
     for r in rows:
-        table_data.append([Paragraph(str(v if v is not None else ""), cell_style) for v in r])
+        table_data.append([Paragraph(escape(str(v if v is not None else "")), cell_style) for v in r])
     if totals_row:
-        table_data.append([Paragraph(f"<b>{v}</b>", cell_style) for v in totals_row])
+        table_data.append([Paragraph(f"<b>{escape(str(v))}</b>", cell_style) for v in totals_row])
 
     usable_w = A4[0] - 28 * mm
     col_w = usable_w / max(1, len(headers))
@@ -164,6 +165,9 @@ def generate_table_excel(
             c.border = border
 
     for col in ws.columns:
+        for cell in col:
+            if isinstance(cell.value, str):
+                cell.data_type = "s"  # Spreadsheet strings must never become executable formulas.
         max_len = max(len(str(c.value or "")) for c in col)
         ws.column_dimensions[col[0].column_letter].width = min(max(max_len + 3, 12), 42)
 

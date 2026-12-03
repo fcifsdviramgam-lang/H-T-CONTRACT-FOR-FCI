@@ -2,13 +2,21 @@ import os
 import tempfile
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, event
+from sqlalchemy.engine import make_url
 from sqlalchemy.orm import sessionmaker
 
 # Configure isolated test environment BEFORE importing app modules
-_tmp_db = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
+_tmp_db = tempfile.NamedTemporaryFile(prefix="fci_test_", suffix=".db", delete=False)
 _tmp_db.close()
-os.environ["DATABASE_URL"] = f"sqlite:///{_tmp_db.name}"
+_test_url = os.getenv("FCI_TEST_DATABASE_URL", f"sqlite:///{_tmp_db.name}")
+if os.getenv("FCI_TEST_DATABASE_URL", "").startswith("sqlite"):
+    raise RuntimeError("Use the automatically created disposable SQLite test database")
+if not _test_url.startswith("sqlite"):
+    _url = make_url(_test_url)
+    if _url.host not in ("localhost", "127.0.0.1") or not (_url.database or "").startswith("fci_test_"):
+        raise RuntimeError("Destructive tests require a loopback fci_test_ database")
+os.environ["DATABASE_URL"] = _test_url
 os.environ["SECRET_KEY"] = "test-only-secret-key-not-for-production-use-1234567890"
 os.environ["DEFAULT_ADMIN_USERNAME"] = "admin"
 os.environ["DEFAULT_ADMIN_PASSWORD"] = "AdminPass@123"
@@ -23,7 +31,11 @@ from app.security import _login_attempts  # noqa: E402
 @pytest.fixture(scope="function")
 def db_session():
     _login_attempts.clear()
-    engine = create_engine(f"sqlite:///{_tmp_db.name}", connect_args={"check_same_thread": False}, future=True)
+    engine = create_engine(_test_url, connect_args={"check_same_thread": False} if _test_url.startswith("sqlite") else {}, future=True)
+    if _test_url.startswith("sqlite"):
+        @event.listens_for(engine, "connect")
+        def _foreign_keys(connection, _record):
+            connection.execute("PRAGMA foreign_keys=ON")
     Base.metadata.drop_all(bind=engine)
     Base.metadata.create_all(bind=engine)
     TestingSession = sessionmaker(autocommit=False, autoflush=False, bind=engine, future=True)
@@ -41,6 +53,9 @@ def client(db_session):
     def _override_get_db():
         try:
             yield db_session
+        except Exception:
+            db_session.rollback()
+            raise
         finally:
             pass
 
@@ -125,6 +140,9 @@ def seeded_env(client: TestClient):
     ).json()
     field_tok = login_token(client, "field1", "FieldPass@123")
     fh = auth_headers(field_tok)
+    changed = client.post("/api/v1/auth/change-password", headers=fh, json={"current_password": "FieldPass@123", "new_password": "FieldReady@123"})
+    assert changed.status_code == 200, changed.text
+    fh = auth_headers(changed.json()["access_token"])
 
     return {
         "admin_headers": ah,

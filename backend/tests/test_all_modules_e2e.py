@@ -11,7 +11,7 @@ def test_module_auth_password_change_and_user_lifecycle(client, seeded_env):
     # Admin lists users and suspends/reactivates field1
     users = client.get("/api/v1/users", headers=ah).json()
     field_u = next(u for u in users if u["username"] == "field1")
-    assert field_u["must_change_password"] is True
+    assert field_u["must_change_password"] is False
 
     # Suspend field1 -> token must be rejected with 403
     r_susp = client.patch(f"/api/v1/users/{field_u['id']}", headers=ah, json={"status": "SUSPENDED"})
@@ -26,9 +26,10 @@ def test_module_auth_password_change_and_user_lifecycle(client, seeded_env):
     r_cp = client.post(
         "/api/v1/auth/change-password",
         headers=fh,
-        json={"current_password": "FieldPass@123", "new_password": "NewFieldPass@456"},
+        json={"current_password": "FieldReady@123", "new_password": "NewFieldPass@456"},
     )
     assert r_cp.status_code == 200
+    fh = {"Authorization": f"Bearer {r_cp.json()['access_token']}"}
     me = client.get("/api/v1/auth/me", headers=fh).json()
     assert me["must_change_password"] is False
 
@@ -260,7 +261,8 @@ def test_module_labour_transfer_attendance_and_truck_conflict(client, seeded_env
     assert trip_conflict.status_code == 409
 
     # Complete trip1 -> now same truck can perform trip2 on same day
-    client.patch(f"/api/v1/trucks/trips/{trip1.json()['id']}", headers=fh, json={"bags_unloaded": 400, "status": "TRIP_COMPLETED"})
+    trip_snapshot = next(t for t in client.get('/api/v1/trucks/trips', headers=fh).json() if t['id']==trip1.json()['id'])
+    assert client.patch(f"/api/v1/trucks/trips/{trip1.json()['id']}", headers=fh, json={"bags_unloaded": 400, "status": "TRIP_COMPLETED", "expected_updated_at": trip_snapshot['updated_at']}).status_code==200
     trip2 = client.post(
         "/api/v1/trucks/trips",
         headers=fh,
@@ -406,7 +408,7 @@ def test_module_workslip_partial_inclusion_composite_guard_and_bill_payments(cli
     assert p2.status_code == 201 and p2.json()["status"] == "PAID"
 
     # Authorized correction reducing bags below already-workslipped quantity must be rejected (409)
-    r_bad_corr = client.post(f"/api/v1/operations/transactions/{t_comp['id']}/authorize-correction", headers=ah, json={"actual_bags": 500, "reason": "Attempt under-bill"})
+    r_bad_corr = client.post(f"/api/v1/operations/transactions/{t_comp['id']}/authorize-correction", headers=ah, json={"actual_bags": 500, "expected_version": 2, "reason": "Attempt under-bill"})
     assert r_bad_corr.status_code == 409
 
     # Bill PDF & Excel exports
@@ -476,7 +478,8 @@ def test_logic_gang_release_and_returned_operation_unlock(client, seeded_env):
     # Allocate -> ENGAGED, Complete -> automatically released to AVAILABLE
     alloc = client.post("/api/v1/operations/allocations", headers=fh, json={"operation_id": op["id"], "gang_id": gang["id"], "activity_type_id": seeded_env["activities"]["WAGON_LOADING"], "planned_bags": 500}).json()
     aid = alloc["created_assignment_ids"][0]
-    done = client.patch(f"/api/v1/operations/allocations/{aid}", headers=fh, json={"status": "COMPLETED", "actual_bags": 500})
+    allocation_snapshot = client.get(f"/api/v1/operations/{op['id']}/live-monitor",headers=fh).json()[0]
+    done = client.patch(f"/api/v1/operations/allocations/{aid}", headers=fh, json={"status": "COMPLETED", "actual_bags": 500, "expected_updated_at": allocation_snapshot['updated_at']})
     assert done.status_code == 200 and done.json()["gang_availability_status"] == "AVAILABLE"
 
     # Record transaction, approve operation, then Admin returns operation -> child transaction unlocks for Field User edit
@@ -497,5 +500,5 @@ def test_logic_gang_release_and_returned_operation_unlock(client, seeded_env):
     assert client.patch(f"/api/v1/operations/transactions/{tx['id']}", headers=fh, json={"actual_bags": 500}).status_code == 403
 
     client.post(f"/api/v1/operations/{op['id']}/workflow", headers=ah, json={"action": "RETURNED", "remarks": "Please fix bag tally"})
-    fixed = client.patch(f"/api/v1/operations/transactions/{tx['id']}", headers=fh, json={"actual_bags": 500})
+    fixed = client.patch(f"/api/v1/operations/transactions/{tx['id']}", headers=fh, json={"actual_bags": 500, "expected_version": 1})
     assert fixed.status_code == 200 and fixed.json()["actual_bags"] == 500

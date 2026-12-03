@@ -21,6 +21,7 @@ def answer_operational_query(db: Session, question: str) -> dict:
     q = (question or "").strip().lower()
     today = date.today()
     month_start = today.replace(day=1)
+    active_operations = db.query(Operation.id).filter(Operation.status != 'CANCELLED')
 
     if "today" in q and "bag" in q:
         total_bags = (
@@ -28,6 +29,7 @@ def answer_operational_query(db: Session, question: str) -> dict:
             .filter(
                 HandlingTransaction.transaction_date == today,
                 HandlingTransaction.approval_status != "CANCELLED",
+                HandlingTransaction.operation_id.in_(active_operations),
             )
             .scalar()
         ) or 0
@@ -37,6 +39,7 @@ def answer_operational_query(db: Session, question: str) -> dict:
                 HandlingTransaction.transaction_date == today,
                 HandlingTransaction.operation_kind == "RECEIPT",
                 HandlingTransaction.approval_status != "CANCELLED",
+                HandlingTransaction.operation_id.in_(active_operations),
             )
             .scalar()
         ) or 0
@@ -46,6 +49,7 @@ def answer_operational_query(db: Session, question: str) -> dict:
                 HandlingTransaction.transaction_date == today,
                 HandlingTransaction.operation_kind == "ISSUE",
                 HandlingTransaction.approval_status != "CANCELLED",
+                HandlingTransaction.operation_id.in_(active_operations),
             )
             .scalar()
         ) or 0
@@ -58,7 +62,7 @@ def answer_operational_query(db: Session, question: str) -> dict:
     if "pending" in q and "wagon" in q:
         wagons = (
             db.query(RailwayWagon)
-            .filter(RailwayWagon.status.notin_(["UNLOADING_COMPLETED", "LOADING_COMPLETED", "VERIFIED"]))
+            .filter(RailwayWagon.operation_id.in_(active_operations), RailwayWagon.status.notin_(["UNLOADING_COMPLETED", "LOADING_COMPLETED", "VERIFIED", "CANCELLED"]))
             .all()
         )
         rows = [
@@ -101,6 +105,7 @@ def answer_operational_query(db: Session, question: str) -> dict:
             .filter(
                 HandlingTransaction.transaction_date == today,
                 HandlingTransaction.approval_status != "CANCELLED",
+                HandlingTransaction.operation_id.in_(active_operations),
             )
             .group_by(LabourGang.id, LabourGang.gang_code, LabourGang.gang_name)
             .order_by(func.sum(HandlingTransaction.actual_bags).desc())
@@ -119,7 +124,7 @@ def answer_operational_query(db: Session, question: str) -> dict:
         }
 
     if "transit" in q and "truck" in q:
-        trucks = db.query(Truck).filter(Truck.status == "IN_TRANSIT").all()
+        trucks = db.query(Truck).filter(Truck.is_active == True, Truck.status == "IN_TRANSIT").all()
         rows = [{"registration_number": t.registration_number, "driver_name": t.driver_name} for t in trucks]
         return {
             "answer": f"{len(rows)} truck(s) are currently in transit.",
@@ -130,7 +135,7 @@ def answer_operational_query(db: Session, question: str) -> dict:
     if "discrepancy" in q and "wagon" in q:
         wagons = (
             db.query(RailwayWagon)
-            .filter((RailwayWagon.shortage_bags > 0) | (RailwayWagon.excess_bags > 0))
+            .filter(RailwayWagon.operation_id.in_(active_operations), RailwayWagon.status != 'CANCELLED', (RailwayWagon.shortage_bags > 0) | (RailwayWagon.excess_bags > 0))
             .all()
         )
         rows = [
@@ -183,7 +188,7 @@ def answer_operational_query(db: Session, question: str) -> dict:
                 HandlingTransaction.actual_bags,
                 func.count(HandlingTransaction.id).label("cnt"),
             )
-            .filter(HandlingTransaction.approval_status != "CANCELLED")
+            .filter(HandlingTransaction.approval_status != "CANCELLED", HandlingTransaction.operation_id.in_(active_operations))
             .group_by(
                 HandlingTransaction.operation_id,
                 HandlingTransaction.wagon_id,

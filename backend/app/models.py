@@ -534,6 +534,7 @@ class PhysicalMovement(Base):
     __tablename__ = "physical_movements"
 
     id = Column(Integer, primary_key=True, index=True)
+    source_handling_transaction_id = Column(Integer, ForeignKey("handling_transactions.id", ondelete="RESTRICT"), nullable=True, unique=True, index=True)
     operation_id = Column(Integer, ForeignKey("operations.id", ondelete="CASCADE"), nullable=False, index=True)
     movement_kind = Column(String(20), nullable=False)  # RECEIPT, ISSUE
     movement_date = Column(Date, nullable=False, index=True)
@@ -868,3 +869,5 @@ class AppSetting(Base):
 Index("ix_ht_op_activity", HandlingTransaction.operation_id, HandlingTransaction.activity_type_id)
 Index("ix_wtl_txn_active", WorkslipTransactionLink.handling_transaction_id, WorkslipTransactionLink.is_active)
 Index("ix_bwl_ws_active", BillWorkslipLink.workslip_id, BillWorkslipLink.is_active)
+Index("uq_active_bill_workslip", BillWorkslipLink.workslip_id, unique=True, postgresql_where=BillWorkslipLink.is_active.is_(True), sqlite_where=BillWorkslipLink.is_active.is_(True))
+Index("uq_bill_payment_reference", Payment.bill_id, Payment.payment_reference, unique=True)

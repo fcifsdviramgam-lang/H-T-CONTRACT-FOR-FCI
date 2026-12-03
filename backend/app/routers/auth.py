@@ -1,6 +1,7 @@
 from datetime import datetime
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy.orm import Session
+from sqlalchemy import func
 from app.database import get_db
 from app.models import User
 from app.schemas import LoginRequest, ChangePasswordRequest
@@ -52,7 +53,7 @@ def login(payload: LoginRequest, request: Request, db: Session = Depends(get_db)
     rate_key = f"{ip}:{payload.username.strip().lower()}"
     check_login_rate_limit(rate_key)
 
-    user = db.query(User).filter(User.username == payload.username.strip()).first()
+    user = db.query(User).filter(func.lower(User.username) == payload.username.strip().lower()).first()
     if not user or not verify_password(payload.password, user.password_hash):
         record_failed_login(rate_key)
         write_audit_log(
@@ -113,4 +114,4 @@ def change_password(
         ip_address=get_client_ip(request),
     )
     db.commit()
-    return {"message": "Password updated successfully."}
+    return {"message": "Password updated successfully.", "access_token": create_access_token(current_user)}

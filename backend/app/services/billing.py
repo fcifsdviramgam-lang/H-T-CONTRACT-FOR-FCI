@@ -17,10 +17,16 @@ def compute_effective_rate(
 ) -> Decimal:
     """Computes effective rate for fixed rates or SOR +/- percentage adjustments using Decimal precision."""
     base = Decimal(str(base_rate))
-    if rate_mode == "SOR_PERCENT":
+    if rate_mode.upper() in ("SOR_PERCENT", "SOR_OF_PERCENT"):
         pct = Decimal(str(sor_percent_adjustment))
-        multiplier = Decimal("1") + (pct / Decimal("100"))
+        multiplier = pct / Decimal("100")
+        if rate_mode.upper() == "SOR_PERCENT":
+            multiplier += Decimal("1")
+        if multiplier < 0:
+            raise ValueError("Effective rate cannot be negative.")
         return (base * multiplier).quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP)
+    if rate_mode.upper() != "FIXED":
+        raise ValueError("Unsupported rate mode.")
     return base.quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP)
 
 
@@ -49,11 +55,11 @@ def calculate_line_amount(
         qty = d_bags
         raw = qty * d_rate
     elif unit == "PER_100_BAGS":
-        qty = d_bags
-        raw = (d_bags / Decimal("100")) * d_rate
+        qty = d_bags / Decimal("100")
+        raw = qty * d_rate
     elif unit == "PER_1000_BAGS":
-        qty = d_bags
-        raw = (d_bags / Decimal("1000")) * d_rate
+        qty = d_bags / Decimal("1000")
+        raw = qty * d_rate
     elif unit == "PER_QUINTAL":
         qty = d_wt * Decimal("10")  # 1 MT = 10 Quintals
         raw = qty * d_rate
@@ -68,8 +74,7 @@ def calculate_line_amount(
         qty = Decimal(str(count_units))
         raw = qty * d_rate
     else:
-        qty = d_bags
-        raw = qty * d_rate
+        raise ValueError("Unsupported billing unit.")
 
     return qty.quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP), apply_rounding(raw, rounding_rule)
 

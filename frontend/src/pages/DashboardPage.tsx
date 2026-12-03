@@ -1,4 +1,6 @@
-import React, { useEffect, useState } from "react";
+import { localDate, formatMoney } from "../services/format";
+import { SafeForm } from "../components/SafeForm";
+import React, { useEffect, useState, useRef } from "react";
 import { RefreshCw, Bot, X } from "lucide-react";
 import { apiFetch } from "../services/api";
 import { AuthUser, DashboardSummary, Language, MasterBundle } from "../types";
@@ -12,7 +14,7 @@ interface DashboardPageProps {
 
 export const DashboardPage: React.FC<DashboardPageProps> = ({ user, masters, lang }) => {
   const [summary, setSummary] = useState<DashboardSummary | null>(null);
-  const [dateFilter, setDateFilter] = useState(new Date().toISOString().slice(0, 10));
+  const [dateFilter, setDateFilter] = useState(localDate());
   const [depotId, setDepotId] = useState("");
   const [contractorId, setContractorId] = useState("");
   const [commodityId, setCommodityId] = useState("");
@@ -21,10 +23,16 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ user, masters, lan
   const [drillRows, setDrillRows] = useState<any[]>([]);
   const [aiQuestion, setAiQuestion] = useState("");
   const [aiAnswer, setAiAnswer] = useState<{ answer: string; data?: any } | null>(null);
+  const currentRequest = useRef<AbortController | null>(null);
+  const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
 
   const loadSummary = async () => {
+    currentRequest.current?.abort();
+    const request = new AbortController();
+    currentRequest.current = request;
     setLoading(true);
+    setError("");
     try {
       const qs = new URLSearchParams();
       if (dateFilter) qs.set("target_date", dateFilter);
@@ -32,20 +40,28 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ user, masters, lan
       if (contractorId) qs.set("contractor_id", contractorId);
       if (commodityId) qs.set("commodity_id", commodityId);
       if (opKind) qs.set("operation_kind", opKind);
-      const data = await apiFetch<DashboardSummary>(`/api/v1/dashboard/summary?${qs.toString()}`);
-      setSummary(data);
+      const data = await apiFetch<DashboardSummary>(`/api/v1/dashboard/summary?${qs.toString()}`, { signal: request.signal });
+      if (!request.signal.aborted) setSummary(data);
+    } catch (cause: any) {
+      if (!request.signal.aborted) setError(cause.message);
     } finally {
-      setLoading(false);
+      if (!request.signal.aborted) setLoading(false);
     }
   };
 
   useEffect(() => {
     loadSummary();
+    return () => currentRequest.current?.abort();
   }, [dateFilter, depotId, contractorId, commodityId, opKind]);
 
   const openDrilldown = async (metric: string) => {
     try {
-      const rows = await apiFetch<any[]>(`/api/v1/dashboard/drilldown/${metric}`);
+      const filters = new URLSearchParams();
+      if (depotId) filters.set("depot_id", depotId);
+      if (contractorId) filters.set("contractor_id", contractorId);
+      if (commodityId) filters.set("commodity_id", commodityId);
+      if (opKind) filters.set("operation_kind", opKind);
+      const rows = await apiFetch<any[]>(`/api/v1/dashboard/drilldown/${metric}?${filters}`);
       setDrillMetric(metric);
       setDrillRows(rows);
     } catch {
@@ -85,12 +101,13 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ user, masters, lan
         { label: "Generated Workslips", value: k.generated_workslips, metric: null, tone: "border-slate-200 bg-white" },
         { label: "Pending Bills", value: k.pending_contractor_bills, metric: "pending_contractor_bills", tone: "border-amber-200 bg-white" },
         { label: "Approved Bills", value: k.approved_contractor_bills, metric: null, tone: "border-emerald-200 bg-white" },
-        { label: "Total Bill Amount (INR)", value: `₹${Number(k.total_bill_amount).toLocaleString()}`, metric: null, tone: "border-fci-600/30 bg-fci-50" },
+        { label: "Total Bill Amount (INR)", value: `₹${formatMoney(k.total_bill_amount)}`, metric: null, tone: "border-fci-600/30 bg-fci-50" },
       ]
     : [];
 
   return (
     <div className="space-y-5">
+      {error && <p role="alert" className="text-red-700">{error}</p>}
       {/* Filters */}
       <div className="bg-white rounded-xl border border-slate-200 p-4 flex flex-wrap items-end gap-3">
         <div>
@@ -168,7 +185,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ user, masters, lan
             <Bot className="w-5 h-5 text-fci-700" />
             <h3 className="text-sm font-semibold text-slate-900">{t(lang, "aiAssistant")} (Read-Only Live DB)</h3>
           </div>
-          <form onSubmit={askAI} className="flex gap-2">
+          <SafeForm onSubmit={askAI} className="flex gap-2">
             <input
               type="text"
               value={aiQuestion}
@@ -177,7 +194,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ user, masters, lan
               className="flex-1 h-10 px-3 rounded-lg border border-slate-300 text-sm"
             />
             <button type="submit" className="px-4 h-10 rounded-lg bg-fci-700 text-white text-sm font-medium">Ask</button>
-          </form>
+          </SafeForm>
           {aiAnswer && (
             <div className="p-3 rounded-lg bg-fci-50 border border-fci-600/20 text-sm text-slate-800">
               {aiAnswer.answer}

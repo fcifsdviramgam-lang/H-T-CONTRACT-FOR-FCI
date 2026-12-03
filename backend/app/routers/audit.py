@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 from app.database import get_db
 from app.models import AuditLog, User
@@ -12,7 +12,7 @@ def list_audit_logs(
     entity_type: str | None = None,
     action: str | None = None,
     username: str | None = None,
-    limit: int = 200,
+    limit: int = Query(default=200, ge=1, le=500),
     admin: User = Depends(require_admin),
     db: Session = Depends(get_db),
 ):
