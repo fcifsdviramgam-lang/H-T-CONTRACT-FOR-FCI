@@ -635,6 +635,61 @@ def assign_receipt_wagon(
     ), request, current_user, db)
 
 
+ISSUE_WAGON_WORK = {"DIRECT_TRUCK_TO_WAGON", "PLATFORM_TO_WAGON", "WAGON_LOADING"}
+
+
+class IssueTruckAssignment(BaseModel):
+    truck_id: int = Field(gt=0)
+    gang_id: int = Field(gt=0)
+    activity_type_id: int = Field(gt=0)
+    wagon_id: int | None = Field(default=None, gt=0)
+    planned_bags: int = Field(strict=True, gt=0, le=2147483647)
+
+
+@router.post("/{operation_id}/issue-truck-assignments", status_code=201)
+def assign_issue_truck(
+    operation_id: int, payload: IssueTruckAssignment, request: Request,
+    current_user: User = Depends(get_current_user), db: Session = Depends(get_db),
+):
+    op = db.query(Operation).filter(Operation.id == operation_id).with_for_update().first()
+    if not op:
+        raise HTTPException(404, "Operation not found.")
+    allowed = get_allowed_depot_ids(current_user)
+    if allowed is not None and (op.depot_id not in allowed or "issue" not in (current_user.module_permissions or [])):
+        raise HTTPException(403, "Issue access is required for this depot.")
+    if op.operation_kind != "ISSUE":
+        raise HTTPException(400, "This assignment is only available for an Issue operation.")
+    if op.is_locked:
+        raise HTTPException(403, "Operation is locked.")
+    gang = db.query(LabourGang).filter(LabourGang.id == payload.gang_id).with_for_update().first()
+    if (not gang or not gang.is_active or gang.availability_status == "INACTIVE"
+        or gang.contractor_id != op.contractor_id or gang.assigned_depot_id not in (None, op.depot_id)):
+        raise HTTPException(400, "Select an active gang for this contractor and depot.")
+    truck = db.get(Truck, payload.truck_id)
+    if not truck or not truck.is_active or truck.status == "UNAVAILABLE" or truck.contractor_id != op.contractor_id:
+        raise HTTPException(400, "Select an active truck for this contractor.")
+    activity = db.get(HandlingActivityType, payload.activity_type_id)
+    if not activity or not activity.is_active or activity.category not in ("ISSUE", "BOTH"):
+        raise HTTPException(400, "Select an active Issue handling activity.")
+    wagon = db.get(RailwayWagon, payload.wagon_id) if payload.wagon_id else None
+    if (payload.wagon_id is not None and (not wagon or wagon.operation_id != op.id)
+        or activity.code in ISSUE_WAGON_WORK and not wagon):
+        raise HTTPException(400, "Select a wagon from this issue for wagon loading.")
+    duplicate = db.query(GangAssignment.id).filter(
+        GangAssignment.operation_id == op.id, GangAssignment.truck_id == truck.id,
+        GangAssignment.gang_id == gang.id, GangAssignment.activity_type_id == activity.id,
+        GangAssignment.wagon_id == payload.wagon_id,
+        GangAssignment.status.in_(["ASSIGNED", "IN_PROGRESS"]),
+    ).first()
+    if duplicate:
+        raise HTTPException(409, "This truck and gang already have that active assignment. Check the Live Monitor.")
+    return create_gang_allocation(GangAllocationCreate(
+        operation_id=op.id, gang_id=gang.id, truck_ids=[truck.id],
+        wagon_ids=[wagon.id] if wagon else [], activity_type_id=activity.id,
+        planned_bags=payload.planned_bags,
+    ), request, current_user, db)
+
+
 @router.patch("/allocations/{assignment_id}")
 def update_gang_allocation(
     assignment_id: int,
@@ -650,6 +705,16 @@ def update_gang_allocation(
     op = db.query(Operation).filter(Operation.id == ga.operation_id).first()
     if op:
         enforce_depot_access(current_user, op.depot_id)
+        if op.operation_kind == "ISSUE":
+            if get_allowed_depot_ids(current_user) is not None and "issue" not in (current_user.module_permissions or []):
+                raise HTTPException(403, "Issue access is required for this depot.")
+            if op.is_locked:
+                raise HTTPException(403, "Operation is locked.")
+            actual = payload.get("actual_bags")
+            if (actual is not None or str(payload.get("status", "")).upper() == "COMPLETED") and (
+                type(actual) is not int or not 0 <= actual <= 2147483647
+            ):
+                raise HTTPException(400, "Enter actual bags as a whole number between 0 and 2147483647.")
 
     if "actual_bags" in payload and payload["actual_bags"] is not None:
         bags = int(payload["actual_bags"])

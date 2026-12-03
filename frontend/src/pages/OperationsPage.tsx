@@ -218,17 +218,14 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({ kind, user, mast
 
   const completeAssignment = async (row: any) => {
     setErr("");
-    let actual = row.planned_bags;
-    if (kind === "RECEIPT") {
-      const entered = window.prompt("Enter the actual bags handled to complete this assignment:",
-        row.actual_bags > 0 ? String(row.actual_bags) : "");
-      if (entered === null) return;
-      if (!/^\d+$/.test(entered.trim()) || !Number.isSafeInteger(Number(entered)) || Number(entered) > 2147483647) {
-        setErr("Enter the actual number of bags as a whole number.");
-        return;
-      }
-      actual = Number(entered);
+    const entered = window.prompt("Enter the actual bags handled to complete this assignment:",
+      row.actual_bags > 0 ? String(row.actual_bags) : "");
+    if (entered === null) return;
+    if (!/^\d+$/.test(entered.trim()) || !Number.isSafeInteger(Number(entered)) || Number(entered) > 2147483647) {
+      setErr("Enter the actual number of bags as a whole number.");
+      return;
     }
+    const actual = Number(entered);
     try {
       await apiFetch(`/api/v1/operations/allocations/${row.id}`, {
         method: "PATCH",
@@ -493,16 +490,12 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({ kind, user, mast
             <h4 className="text-sm font-bold text-slate-800 flex items-center gap-2">
               <Activity className="w-4 h-4 text-fci-700" /> Gang-to-Wagon &amp; Truck Allocation + Live Monitor
             </h4>
-            {kind === "RECEIPT" ? (
-              <>
-                <ReceiptWagonAssignment key={selectedOp.id} operation={selectedOp} wagons={wagons} gangs={gangs}
-                  trucks={trucks} activities={filteredActivities} onAssigned={() => loadSelected(selectedOp.id)} />
-                <details className="border-t border-slate-200 pt-2">
-                  <summary className="cursor-pointer text-sm font-medium text-slate-700">Advanced multi-wagon or multi-truck allocation</summary>
-                  <div className="pt-3">{advancedAllocationForm}</div>
-                </details>
-              </>
-            ) : advancedAllocationForm}
+            <ReceiptWagonAssignment key={`${kind}-${selectedOp.id}`} kind={kind} operation={selectedOp} wagons={wagons} gangs={gangs}
+              trucks={trucks} activities={filteredActivities} onAssigned={() => loadSelected(selectedOp.id)} />
+            <details className="border-t border-slate-200 pt-2">
+              <summary className="cursor-pointer text-sm font-medium text-slate-700">Advanced multi-wagon or multi-truck allocation</summary>
+              <div className="pt-3">{advancedAllocationForm}</div>
+            </details>
 
             {liveRows.length > 0 && (
               <div className="overflow-x-auto">
@@ -536,7 +529,7 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({ kind, user, mast
                           }`}>{r.status}</span>
                         </td>
                         <td className="p-2 border">
-                          {r.status !== "COMPLETED" && (
+                          {!selectedOp.is_locked && (r.status === "ASSIGNED" || r.status === "IN_PROGRESS") && (
                             <button onClick={() => completeAssignment(r)} className="px-2 py-1 rounded bg-emerald-700 text-white font-medium">Complete</button>
                           )}
                         </td>
