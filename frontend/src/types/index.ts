@@ -56,7 +56,7 @@ export interface MasterBundle {
   godowns: Array<{ id: number; depot_id: number; godown_number: string; capacity_mt?: string }>;
   commodities: Array<{ id: number; code: string; name: string; default_bag_weight_kg: string }>;
   contractors: Array<{ id: number; code: string; name: string; gstin?: string }>;
-  contracts: Array<{ id: number; contract_number: string; contractor_id: number; contractor_name?: string; contract_type: string; commencement_date: string; expiry_date: string; default_gst_percent: string; default_tds_percent: string; rounding_rule: string }>;
+  contracts: Array<{ id: number; contract_number: string; contractor_id: number; contractor_name?: string; contract_type: string; depot_id?: number | null; is_active?: boolean; commencement_date: string; expiry_date: string; default_gst_percent: string; default_tds_percent: string; rounding_rule: string }>;
   activityTypes: Array<{ id: number; code: string; name: string; name_hi?: string; category: string; is_composite: boolean }>;
 }
 

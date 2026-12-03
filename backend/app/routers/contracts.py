@@ -1,7 +1,8 @@
 from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy.orm import Session
+from sqlalchemy.exc import IntegrityError
 from app.database import get_db
-from app.models import Contract, ContractRate, ContractRateRevision, User
+from app.models import Contract, ContractRate, ContractRateRevision, Contractor, Depot, RailwaySiding, User
 from app.schemas import ContractCreate, ContractRateCreate, ContractRateRevise
 from app.security import get_current_user, require_admin, get_client_ip
 from app.services.billing import compute_effective_rate
@@ -44,10 +45,28 @@ def create_contract(
     admin: User = Depends(require_admin),
     db: Session = Depends(get_db),
 ):
-    if db.query(Contract).filter(Contract.contract_number == payload.contract_number.strip()).first():
+    number = payload.contract_number.strip()
+    if not number or len(number) > 80:
+        raise HTTPException(400, "Enter a contract number of 1–80 characters.")
+    if payload.expiry_date < payload.commencement_date:
+        raise HTTPException(400, "Expiry date cannot be before the commencement date.")
+    contractor = db.get(Contractor, payload.contractor_id)
+    if not contractor or not contractor.is_active:
+        raise HTTPException(400, "Select an active contractor.")
+    if payload.depot_id is not None:
+        depot = db.get(Depot, payload.depot_id)
+        if not depot or not depot.is_active:
+            raise HTTPException(400, "Select an active depot.")
+    if payload.railway_siding_id is not None:
+        siding = db.get(RailwaySiding, payload.railway_siding_id)
+        if not siding or not siding.is_active or (
+            payload.depot_id is not None and siding.depot_id not in (None, payload.depot_id)
+        ):
+            raise HTTPException(400, "Select an active railway siding for the contract depot.")
+    if db.query(Contract).filter(Contract.contract_number == number).first():
         raise HTTPException(status_code=409, detail="Contract number already exists.")
     c = Contract(
-        contract_number=payload.contract_number.strip(),
+        contract_number=number,
         contractor_id=payload.contractor_id,
         contract_type=payload.contract_type,
         depot_id=payload.depot_id,
@@ -63,18 +82,24 @@ def create_contract(
         authorized_deductions_config=payload.authorized_deductions_config,
         amendments_notes=payload.amendments_notes,
     )
-    db.add(c)
-    db.flush()
-    write_audit_log(
-        db,
-        user=admin,
-        action="CONTRACT_CREATED",
-        entity_type="CONTRACT",
-        entity_id=c.id,
-        updated_value={"contract_number": c.contract_number, "contractor_id": c.contractor_id},
-        ip_address=get_client_ip(request),
-    )
-    db.commit()
+    try:
+        db.add(c)
+        db.flush()
+        write_audit_log(
+            db,
+            user=admin,
+            action="CONTRACT_CREATED",
+            entity_type="CONTRACT",
+            entity_id=c.id,
+            updated_value={"contract_number": c.contract_number, "contractor_id": c.contractor_id},
+            ip_address=get_client_ip(request),
+        )
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        if db.query(Contract.id).filter(Contract.contract_number == number).first():
+            raise HTTPException(409, "Contract number already exists.")
+        raise HTTPException(400, "Contract could not be saved. Check the contractor and location.")
     return {"id": c.id, "contract_number": c.contract_number}
 
 

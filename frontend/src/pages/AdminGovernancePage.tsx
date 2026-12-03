@@ -1,3 +1,4 @@
+import { AddContractForm } from "../components/AddContractForm";
 import React, { useEffect, useState } from "react";
 import { Download, Printer } from "lucide-react";
 import { apiFetch, downloadFile } from "../services/api";
@@ -264,6 +265,7 @@ export const SettingsPage: React.FC<{ masters: MasterBundle; onRefreshMasters: (
     <div className="space-y-5">
       {msg && <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-sm text-emerald-800">{msg}</div>}
       {err && <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-sm text-red-700">{err}</div>}
+      <AddContractForm masters={masters} onSaved={onRefreshMasters} />
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
         <form onSubmit={(e) => { e.preventDefault(); run(async () => { await apiFetch("/api/v1/masters/depots", { method: "POST", body: JSON.stringify({ code: depotCode, name: depotName }) }); setDepotCode(""); setDepotName(""); }, "Depot added."); }} className="bg-white rounded-xl border border-slate-200 p-4 space-y-2">
           <h4 className="text-sm font-bold">Add Depot ({masters.depots.length})</h4>
