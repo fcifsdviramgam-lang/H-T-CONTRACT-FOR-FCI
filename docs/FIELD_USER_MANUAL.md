@@ -4,6 +4,7 @@
 - Open the application on your mobile browser (Chrome/Safari) and tap **Add to Home Screen** to install it as a PWA.
 - Switch between **English** and **हिन्दी (Hindi)** anytime using the language button in the top bar.
 - Bottom navigation provides one-tap access to **Dashboard**, **Receipt**, **Issue**, **Labour**, and **Truck**.
+- If a work tab is missing, ask your administrator to enable the function and assign your depot using **User Management → Edit work access**. Select **Refresh access** in the header to load the updated permissions and movement lists.
 
 ## 2. Railway & Road Receipt Operations
 1. Open **Receipt Operation** and select an existing operation created by your administrator. Only operations in your assigned depots are available. Field users cannot create Receipt or Issue movements; contact your administrator if no operation is available.
