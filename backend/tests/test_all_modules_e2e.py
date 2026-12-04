@@ -118,7 +118,7 @@ def test_module_excel_wagon_import_and_gang_conflict_and_subgroup(client, seeded
     fh = seeded_env["field_headers"]
     op1 = client.post(
         "/api/v1/operations",
-        headers=fh,
+        headers=seeded_env["admin_headers"],
         json={
             "operation_kind": "RECEIPT",
             "operation_subtype": "RAILWAY_RECEIPT",
@@ -132,7 +132,7 @@ def test_module_excel_wagon_import_and_gang_conflict_and_subgroup(client, seeded
     ).json()
     op2 = client.post(
         "/api/v1/operations",
-        headers=fh,
+        headers=seeded_env["admin_headers"],
         json={
             "operation_kind": "ISSUE",
             "operation_subtype": "RAILWAY_DISPATCH",
@@ -214,7 +214,7 @@ def test_module_labour_transfer_attendance_and_truck_conflict(client, seeded_env
     # Truck conflicting active trip blocked (409), multi-trip after completion succeeds
     op = client.post(
         "/api/v1/operations",
-        headers=fh,
+        headers=seeded_env["admin_headers"],
         json={
             "operation_kind": "RECEIPT",
             "operation_subtype": "ROAD_RECEIPT",
@@ -284,7 +284,7 @@ def test_module_workslip_partial_inclusion_composite_guard_and_bill_payments(cli
     fh = seeded_env["field_headers"]
     op = client.post(
         "/api/v1/operations",
-        headers=fh,
+        headers=seeded_env["admin_headers"],
         json={
             "operation_kind": "RECEIPT",
             "operation_subtype": "RAILWAY_RECEIPT",
@@ -459,7 +459,7 @@ def test_logic_gang_release_and_returned_operation_unlock(client, seeded_env):
     fh = seeded_env["field_headers"]
     op = client.post(
         "/api/v1/operations",
-        headers=fh,
+        headers=seeded_env["admin_headers"],
         json={
             "operation_kind": "ISSUE",
             "operation_subtype": "RAILWAY_DISPATCH",

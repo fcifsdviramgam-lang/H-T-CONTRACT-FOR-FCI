@@ -24,6 +24,8 @@ Before field users begin operations, configure:
 
 ## 4. Field User Provisioning (**User Management**)
 - Create Field User accounts with temporary passwords, assigned Depot/Siding locations, and module permissions (`dashboard`, `receipt`, `issue`, `labour`, `truck`).
+- Create Receipt movements and daily Issue operations before field users start work. Only administrators can create movements, including creation from a dispatch-sheet upload. For Receipt, enter the contract, depot, commodity and receipt details; optionally preview the dispatch workbook and select **Create Receipt with Dispatch Sheet**. For Issue, choose the date, contract, depot and commodity and select **Create / Open Daily Issue**; the same combination reopens the existing operation.
+- Field users select your operations in their assigned depots and record gang/truck assignments, handling and actual loaded bags. Creation controls and creation APIs are administrator-only. Existing field-created movements are preserved for administrator access.
 - Suspend/deactivate users or reset passwords anytime; every change is logged in the immutable **Audit Trail**.
 
 ## 5. Verification, Workslips & Contractor Billing

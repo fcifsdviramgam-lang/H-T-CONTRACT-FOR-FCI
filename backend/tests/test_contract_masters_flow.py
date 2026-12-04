@@ -30,7 +30,7 @@ def test_add_contract_and_select_it_for_receipt_and_issue(client, seeded_env):
     assert client.get(f'{path}/{contract["id"]}/rates', headers=admin).json() == []
 
     for kind, subtype in (("RECEIPT", "RAILWAY_RECEIPT"), ("ISSUE", "RAILWAY_DISPATCH")):
-        op = client.post("/api/v1/operations", headers=field, json={
+        op = client.post("/api/v1/operations", headers=seeded_env["admin_headers"], json={
             "operation_kind": kind, "operation_subtype": subtype, "operation_date": today.isoformat(),
             "depot_id": contract["depot_id"], "contractor_id": contract["contractor_id"],
             "contract_id": contract["id"], "commodity_id": seeded_env["commodity"]["id"],

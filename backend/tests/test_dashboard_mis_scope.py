@@ -43,7 +43,7 @@ def test_dashboard_records_share_filtered_card_scope(client, db_session, seeded_
     env = seeded_env
     ah, fh = env["admin_headers"], env["field_headers"]
     old = date.today() - timedelta(days=1)
-    op1 = operation(client, env, fh, "TEST-ALPHA")
+    op1 = operation(client, env, ah, "TEST-ALPHA")
     op2 = operation(client, env, ah, "TEST-PAPER")
     extra_rake = RailwayRake(operation_id=op1["id"], rake_number="TEST-BETA", status="ACTIVE")
     db_session.add(extra_rake)
@@ -57,7 +57,7 @@ def test_dashboard_records_share_filtered_card_scope(client, db_session, seeded_
     handling(client, env, op1["id"], 300, physical=True)
     handling(client, env, op2["id"], 400, wagon_id=wc, physical=True)
     filters = {"railway_siding_id": env["siding"]["id"], "rake_number": "alpha",
-               "user_id": env["field_user"]["id"], "target_date": date.today().isoformat()}
+               "user_id": client.get("/api/v1/auth/me", headers=ah).json()["id"], "target_date": date.today().isoformat()}
 
     def dashboard(path="/summary", **kwargs):
         r = client.get("/api/v1/dashboard" + path, headers=ah, params={**filters, **kwargs})
@@ -83,8 +83,8 @@ def test_dashboard_records_share_filtered_card_scope(client, db_session, seeded_
 def test_verified_mis_reports_group_only_linked_approved_handling(client, seeded_env):
     env = seeded_env
     ah, fh = env["admin_headers"], env["field_headers"]
-    op = operation(client, env, fh, "MIS-QA-RAKE")
-    other = operation(client, env, fh, "MIS-PENDING")
+    op = operation(client, env, ah, "MIS-QA-RAKE")
+    other = operation(client, env, ah, "MIS-PENDING")
     w = wagon(client, env, op["id"], op["rakes"][0]["id"], "MIS-WAGON")
     handling(client, env, op["id"], 110, wagon_id=w, godown_id=env["godown"]["id"])
     handling(client, env, op["id"], 17)

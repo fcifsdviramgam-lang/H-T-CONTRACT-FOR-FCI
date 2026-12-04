@@ -84,7 +84,7 @@ def test_fci_detects_wagon_statement_uses_net_and_includes_madeup():
 
 
 def test_fci_receipt_persists_exact_weights_and_bag_totals(client, seeded_env, db_session):
-    saved = post_receipt(client, seeded_env["field_headers"], payload(seeded_env), fci_workbook())
+    saved = post_receipt(client, seeded_env["admin_headers"], payload(seeded_env), fci_workbook())
     assert saved.status_code == 201, saved.text
     op = saved.json()
     assert op["expected_bags"] == 2558
@@ -97,7 +97,7 @@ def test_fci_receipt_persists_exact_weights_and_bag_totals(client, seeded_env, d
 
 def test_existing_receipt_import_accepts_original_dispatch_workbook(client, seeded_env, db_session):
     auth = seeded_env["field_headers"]
-    created = client.post("/api/v1/operations", headers=auth, json=payload(seeded_env, expected_bags=1000))
+    created = client.post("/api/v1/operations", headers=seeded_env["admin_headers"], json=payload(seeded_env, expected_bags=1000))
     assert created.status_code == 201
     op_id = created.json()["id"]
     path = f"/api/v1/operations/{op_id}/wagons/import-excel"
@@ -127,7 +127,7 @@ def test_existing_receipt_import_accepts_original_dispatch_workbook(client, seed
 
 def test_existing_receipt_dispatch_import_blocks_conflicts_then_skips_matching_wagons(client, seeded_env, db_session):
     auth = seeded_env["field_headers"]
-    created = client.post("/api/v1/operations", headers=auth, json=payload(seeded_env))
+    created = client.post("/api/v1/operations", headers=seeded_env["admin_headers"], json=payload(seeded_env))
     op_id = created.json()["id"]
     prior = RailwayWagon(operation_id=op_id, commodity_id=seeded_env["commodity"]["id"], wagon_number="QA 00101",
                          expected_bags=100, expected_weight_mt=Decimal("1"), balance_bags=100)
@@ -159,7 +159,7 @@ def test_fci_invalid_rows_block_creation(changes, client, seeded_env, db_session
     content = fci_workbook(**changes)
     _, report = read_dispatch_sheet(content, "dispatch.xlsx")
     assert report["invalid"] > 0
-    saved = post_receipt(client, seeded_env["field_headers"], payload(seeded_env), content)
+    saved = post_receipt(client, seeded_env["admin_headers"], payload(seeded_env), content)
     assert saved.status_code == 400
     assert db_session.query(Operation).count() == db_session.query(RailwayWagon).count() == 0
 

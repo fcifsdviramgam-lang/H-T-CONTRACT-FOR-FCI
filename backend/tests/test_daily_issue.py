@@ -23,15 +23,15 @@ def resources(client, env):
 
 def test_daily_issue_opens_same_day_and_filters_operations_by_date(client, seeded_env, db_session):
     auth = seeded_env["field_headers"]
-    first = client.post("/api/v1/operations/daily-issue", headers=auth, json=day_payload(seeded_env))
+    first = client.post("/api/v1/operations/daily-issue", headers=seeded_env["admin_headers"], json=day_payload(seeded_env))
     assert first.status_code == 201, first.text
     op = first.json()
     assert op["operation_kind"] == "ISSUE" and op["expected_bags"] == op["planned_wagons"] == 0
     assert not op["rakes"] and not op["reused"]
-    reopened = client.post("/api/v1/operations/daily-issue", headers=auth, json=day_payload(seeded_env))
+    reopened = client.post("/api/v1/operations/daily-issue", headers=seeded_env["admin_headers"], json=day_payload(seeded_env))
     assert reopened.status_code == 200 and reopened.json()["id"] == op["id"] and reopened.json()["reused"]
     next_day = date.today() + timedelta(days=1)
-    other = client.post("/api/v1/operations/daily-issue", headers=auth, json=day_payload(seeded_env, next_day))
+    other = client.post("/api/v1/operations/daily-issue", headers=seeded_env["admin_headers"], json=day_payload(seeded_env, next_day))
     assert other.status_code == 201 and other.json()["id"] != op["id"]
     listed = client.get(f"/api/v1/operations?operation_kind=ISSUE&operation_date={next_day}", headers=auth).json()
     assert [row["id"] for row in listed] == [other.json()["id"]]
@@ -40,7 +40,7 @@ def test_daily_issue_opens_same_day_and_filters_operations_by_date(client, seede
 
 def test_daily_loading_records_actual_bags_and_stock_once_and_can_be_verified(client, seeded_env, db_session):
     auth = seeded_env["field_headers"]
-    op = client.post("/api/v1/operations/daily-issue", headers=auth, json=day_payload(seeded_env)).json()
+    op = client.post("/api/v1/operations/daily-issue", headers=seeded_env["admin_headers"], json=day_payload(seeded_env)).json()
     load = resources(client, seeded_env)
     path = f'/api/v1/operations/{op["id"]}/issue-loads'
     saved = client.post(path, headers=auth, json=load)
@@ -74,9 +74,9 @@ def test_daily_issue_validates_access_contract_and_loading_quantities(client, se
     path = "/api/v1/operations/daily-issue"
     assert client.post(path, json=payload).status_code == 401
     assert client.post(path, headers=auth, json={**payload, "depot_id": 999999}).status_code == 403
-    assert client.post(path, headers=auth, json={**payload, "contract_id": 999999}).status_code == 400
-    assert client.post(path, headers=auth, json={**payload, "operation_date": "2000-01-01"}).status_code == 400
-    op = client.post(path, headers=auth, json=payload).json()
+    assert client.post(path, headers=seeded_env["admin_headers"], json={**payload, "contract_id": 999999}).status_code == 400
+    assert client.post(path, headers=seeded_env["admin_headers"], json={**payload, "operation_date": "2000-01-01"}).status_code == 400
+    op = client.post(path, headers=seeded_env["admin_headers"], json=payload).json()
     load = resources(client, seeded_env)
     target = f'/api/v1/operations/{op["id"]}/issue-loads'
     for bad in (0, -1, 1.5, "120"):
@@ -99,7 +99,7 @@ def test_daily_issue_validates_access_contract_and_loading_quantities(client, se
 def test_daily_loading_rolls_back_completed_assignment_on_failure(client, seeded_env, db_session, monkeypatch):
     import app.routers.daily_issue as daily_issue
     auth = seeded_env["field_headers"]
-    op = client.post("/api/v1/operations/daily-issue", headers=auth, json=day_payload(seeded_env)).json()
+    op = client.post("/api/v1/operations/daily-issue", headers=seeded_env["admin_headers"], json=day_payload(seeded_env)).json()
     load = resources(client, seeded_env)
     def fail(*args, **kwargs):
         raise RuntimeError("Simulated loading save failure")
@@ -112,7 +112,7 @@ def test_daily_loading_rolls_back_completed_assignment_on_failure(client, seeded
 
 def test_issue_upload_controls_are_disabled_on_api_too(client, seeded_env):
     auth = seeded_env["field_headers"]
-    op = client.post("/api/v1/operations/daily-issue", headers=auth, json=day_payload(seeded_env)).json()
+    op = client.post("/api/v1/operations/daily-issue", headers=seeded_env["admin_headers"], json=day_payload(seeded_env)).json()
     base = f'/api/v1/operations/{op["id"]}/wagons'
     assert client.get(base + "/import-template", headers=auth).status_code == 400
     result = client.post(base + "/import-excel", headers=auth, files={"file": ("sheet.xlsx", b"unused")})
@@ -121,7 +121,7 @@ def test_issue_upload_controls_are_disabled_on_api_too(client, seeded_env):
 
 def test_daily_loading_rejects_a_request_key_from_an_internal_handling_entry(client, seeded_env, db_session):
     auth = seeded_env["field_headers"]
-    op = client.post("/api/v1/operations/daily-issue", headers=auth, json=day_payload(seeded_env)).json()
+    op = client.post("/api/v1/operations/daily-issue", headers=seeded_env["admin_headers"], json=day_payload(seeded_env)).json()
     load = resources(client, seeded_env)
     internal = client.post("/api/v1/operations/transactions", headers=auth, json={
         "operation_id": op["id"], "transaction_date": op["operation_date"], "source_location": "Godown",

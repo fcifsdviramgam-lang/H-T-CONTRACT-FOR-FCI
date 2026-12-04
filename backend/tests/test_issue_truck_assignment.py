@@ -11,7 +11,7 @@ def test_field_user_assigns_road_and_rail_issue_work_and_records_actual_bags(cli
     activities = seeded_env["activities"]
 
     def operation(subtype, kind="ISSUE"):
-        response = client.post("/api/v1/operations", headers=auth, json={
+        response = client.post("/api/v1/operations", headers=seeded_env["admin_headers"], json={
             "operation_kind": kind, "operation_subtype": subtype, "operation_date": date.today().isoformat(),
             "depot_id": depot, "contractor_id": contractor, "contract_id": seeded_env["contract"]["id"],
             "commodity_id": commodity, "expected_bags": 800,

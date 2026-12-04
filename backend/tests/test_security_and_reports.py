@@ -37,7 +37,7 @@ def test_idempotency_prevents_double_click_duplicates(client, seeded_env):
     fh = seeded_env["field_headers"]
     op = client.post(
         "/api/v1/operations",
-        headers=fh,
+        headers=seeded_env["admin_headers"],
         json={
             "operation_kind": "RECEIPT",
             "operation_subtype": "ROAD_RECEIPT",
@@ -75,7 +75,7 @@ def test_dashboard_reports_pdf_excel_and_ai(client, seeded_env):
     # Create a quick receipt + transaction + workslip + bill to verify PDF/Excel exports & AI
     op = client.post(
         "/api/v1/operations",
-        headers=fh,
+        headers=seeded_env["admin_headers"],
         json={
             "operation_kind": "RECEIPT",
             "operation_subtype": "RAILWAY_RECEIPT",

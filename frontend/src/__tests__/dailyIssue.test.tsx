@@ -74,11 +74,15 @@ function fillLoad() {
 
 describe("daily Issue screen", () => {
   it("uses the new screen from actual app navigation and saves actual loaded bags without uploads", async () => {
+    opened = true;
     render(<App />);
     fireEvent.click((await screen.findAllByRole("button", { name: "Issue Operation" }))[0]);
     await screen.findByRole("heading", { name: "Daily Issue Operation" });
     expect(document.querySelector('input[type="file"]')).toBeNull();
-    await openDaily();
+    expect(screen.queryByRole("form", { name: "Open daily issue" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Create / Open Daily Issue" })).toBeNull();
+    fireEvent.click(await screen.findByRole("button", { name: /ISS-DAILY-10/ }));
+    await screen.findByRole("form", { name: "Record issue loading" });
     expect(document.querySelector('input[type="file"]')).toBeNull();
     expect(screen.queryByLabelText("Expected bags")).toBeNull();
     expect(screen.queryByText(/Railway Wagons/)).toBeNull();
@@ -92,15 +96,17 @@ describe("daily Issue screen", () => {
     expect(within(table).getByText("GJ00DL0001")).toBeTruthy();
     expect(within(table).getByText("SUBMITTED")).toBeTruthy();
     const creation = api.mock.calls.find(([path]) => path === "/api/v1/operations/daily-issue");
-    expect(JSON.parse(String(creation?.[1]?.body))).toEqual({ operation_date: day, depot_id: 1, contract_id: 4, commodity_id: 3 });
+    expect(creation).toBeUndefined();
     const record = api.mock.calls.find(([path]) => path === "/api/v1/operations/10/issue-loads");
     expect(JSON.parse(String(record?.[1]?.body))).toMatchObject({ gang_id: 6, truck_id: 7, bags_loaded: 120 });
     expect(api.mock.calls.some(([path]) => path.includes("import"))).toBe(false);
     fireEvent.click(screen.getAllByRole("button", { name: "Receipt Operation" })[0]);
-    await screen.findByLabelText("Dispatch sheet");
+    await screen.findByText(/Select an operation created by your administrator/);
+    expect(screen.queryByLabelText("Dispatch sheet")).toBeNull();
   });
 
   it("retries the same loaded entry with the same key after a connection failure", async () => {
+    opened = true;
     const normal = api.getMockImplementation()!;
     let attempt = 0;
     api.mockImplementation(async (path, options) => {
@@ -108,7 +114,8 @@ describe("daily Issue screen", () => {
       return normal(path, options);
     });
     render(<DailyIssuePage user={user} masters={masters} onRefreshMasters={vi.fn().mockResolvedValue(undefined)} />);
-    await openDaily(); fillLoad();
+    fireEvent.click(await screen.findByRole("button", { name: /ISS-DAILY-10/ }));
+    await screen.findByRole("form", { name: "Record issue loading" }); fillLoad();
     fireEvent.click(screen.getByRole("button", { name: "Save Loaded Bags" }));
     await screen.findByText("Connection interrupted");
     expect((screen.getByLabelText("Bags loaded") as HTMLInputElement).value).toBe("120");
@@ -122,9 +129,11 @@ describe("daily Issue screen", () => {
 
   it("opens the existing daily operation and clears its workspace when the date changes", async () => {
     issue.reused = true;
-    render(<DailyIssuePage user={user} masters={masters} onRefreshMasters={vi.fn().mockResolvedValue(undefined)} />);
+    render(<DailyIssuePage user={{ ...user, role: "ADMIN" }} masters={masters} onRefreshMasters={vi.fn().mockResolvedValue(undefined)} />);
     await openDaily();
     expect(screen.getByText(/Opened ISS-DAILY-10/)).toBeTruthy();
+    const creation = api.mock.calls.find(([path]) => path === "/api/v1/operations/daily-issue");
+    expect(JSON.parse(String(creation?.[1]?.body))).toEqual({ operation_date: day, depot_id: 1, contract_id: 4, commodity_id: 3 });
     const tomorrow = new Date(day + "T00:00:00Z"); tomorrow.setUTCDate(tomorrow.getUTCDate() + 1);
     const nextDay = tomorrow.toISOString().slice(0, 10);
     fireEvent.change(screen.getByLabelText("Issue date (IST)"), { target: { value: nextDay } });
@@ -133,9 +142,10 @@ describe("daily Issue screen", () => {
   });
 
   it("prevents loading into an approved or locked daily operation", async () => {
-    issue.is_locked = true; issue.status = "APPROVED";
+    issue.is_locked = true; issue.status = "APPROVED"; opened = true;
     render(<DailyIssuePage user={user} masters={masters} onRefreshMasters={vi.fn().mockResolvedValue(undefined)} />);
-    await openDaily();
+    fireEvent.click(await screen.findByRole("button", { name: /ISS-DAILY-10/ }));
+    await screen.findByRole("form", { name: "Record issue loading" });
     expect((screen.getByLabelText("Gang").closest("fieldset") as HTMLFieldSetElement).disabled).toBe(true);
     expect(screen.getByText(/This issue is locked/)).toBeTruthy();
   });

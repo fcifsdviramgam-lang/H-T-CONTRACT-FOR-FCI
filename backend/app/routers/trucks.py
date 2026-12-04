@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 from app.database import get_db
 from app.models import Contractor, Truck, TruckTrip, RailwayWagon, Operation, User
 from app.schemas import TruckCreate, TruckTripCreate, TruckTripUpdate
-from app.security import get_current_user, get_allowed_depot_ids, enforce_depot_access, get_client_ip, require_admin
+from app.security import get_current_user, get_allowed_depot_ids, enforce_operation_access, enforce_operation_links, get_client_ip, require_admin
 from app.services.audit import write_audit_log
 from app.services.reconciliation import reconcile_wagon
 
@@ -212,7 +212,7 @@ def list_trips(operation_id: int | None = None, truck_id: int | None = None, cur
     q = db.query(TruckTrip)
     allowed = get_allowed_depot_ids(current_user)
     if allowed is not None:
-        q = q.join(Operation, TruckTrip.operation_id == Operation.id).filter(Operation.depot_id.in_(allowed))
+        q = q.join(Operation, TruckTrip.operation_id == Operation.id).filter(Operation.depot_id.in_(allowed), Operation.created_by.has(User.role.has(code="ADMIN")))
     if operation_id:
         q = q.filter(TruckTrip.operation_id == operation_id)
     if truck_id:
@@ -247,7 +247,8 @@ def create_truck_trip(payload: TruckTripCreate, request: Request, current_user: 
     op = db.query(Operation).filter(Operation.id == payload.operation_id).first()
     if not op:
         raise HTTPException(status_code=404, detail="Operation not found.")
-    enforce_depot_access(current_user, op.depot_id)
+    enforce_operation_access(current_user, op)
+    enforce_operation_links(db, op, wagon_ids=[payload.wagon_id] if payload.wagon_id is not None else [])
 
     truck = db.query(Truck).filter(Truck.id == payload.truck_id).first()
     if not truck:
@@ -328,7 +329,8 @@ def update_truck_trip(trip_id: int, payload: TruckTripUpdate, request: Request, 
     if not trip:
         raise HTTPException(status_code=404, detail="Truck trip not found.")
     if trip.operation:
-        enforce_depot_access(current_user, trip.operation.depot_id)
+        enforce_operation_access(current_user, trip.operation)
+        enforce_operation_links(db, trip.operation, wagon_ids=[trip.wagon_id] if trip.wagon_id is not None else [])
 
     if payload.bags_loaded is not None:
         trip.bags_loaded = payload.bags_loaded
@@ -366,7 +368,7 @@ def truck_wagon_reconciliation(operation_id: int | None = None, current_user: Us
     q = db.query(RailwayWagon)
     allowed = get_allowed_depot_ids(current_user)
     if allowed is not None:
-        q = q.join(Operation, RailwayWagon.operation_id == Operation.id).filter(Operation.depot_id.in_(allowed))
+        q = q.join(Operation, RailwayWagon.operation_id == Operation.id).filter(Operation.depot_id.in_(allowed), Operation.created_by.has(User.role.has(code="ADMIN")))
     if operation_id:
         q = q.filter(RailwayWagon.operation_id == operation_id)
     wagons = q.all()

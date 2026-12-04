@@ -38,7 +38,7 @@ from app.schemas import (
     AuthorizedCorrectionRequest,
     ApprovalActionRequest,
 )
-from app.security import get_current_user, require_admin, enforce_depot_access, get_allowed_depot_ids, get_client_ip
+from app.security import get_current_user, require_admin, enforce_depot_access, enforce_operation_access, enforce_operation_links, get_allowed_depot_ids, get_client_ip
 from app.services.audit import write_audit_log
 from app.services.reconciliation import reconcile_wagon, reconcile_operation
 from app.services.dispatch_sheet import read_dispatch_sheet, UPLOAD_LIMIT
@@ -118,7 +118,7 @@ def list_operations(
     q = db.query(Operation)
     allowed = get_allowed_depot_ids(current_user)
     if allowed is not None:
-        q = q.filter(Operation.depot_id.in_(allowed))
+        q = q.filter(Operation.depot_id.in_(allowed), Operation.created_by.has(User.role.has(code="ADMIN")))
     if operation_kind:
         q = q.filter(Operation.operation_kind == operation_kind.upper())
     if operation_date:
@@ -134,7 +134,7 @@ def list_operations(
 def create_operation(
     payload: OperationCreate,
     request: Request,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_admin),
     db: Session = Depends(get_db),
 ):
     op = _create_operation_record(payload, request, current_user, db)
@@ -144,6 +144,7 @@ def create_operation(
 
 
 def _create_operation_record(payload: OperationCreate, request: Request, current_user: User, db: Session):
+    require_admin(current_user)
     kind = payload.operation_kind.upper()
     subtype = payload.operation_subtype.upper()
     subtypes = {
@@ -153,9 +154,6 @@ def _create_operation_record(payload: OperationCreate, request: Request, current
     if kind not in subtypes or subtype not in subtypes[kind]:
         raise HTTPException(400, "Select a valid receipt or issue type.")
     enforce_depot_access(current_user, payload.depot_id)
-    if get_allowed_depot_ids(current_user) is not None and kind.lower() not in (current_user.module_permissions or []):
-        raise HTTPException(403, "Your account does not have permission to create this operation type.")
-
     if payload.idempotency_key:
         existing = db.query(Operation).filter(Operation.idempotency_key == payload.idempotency_key).first()
         if existing:
@@ -249,7 +247,7 @@ def get_operation_detail(
     op = db.query(Operation).filter(Operation.id == operation_id).first()
     if not op:
         raise HTTPException(status_code=404, detail="Operation not found.")
-    enforce_depot_access(current_user, op.depot_id)
+    enforce_operation_access(current_user, op)
     recon = reconcile_operation(db, op)
     db.commit()
     data = _serialize_op(op)
@@ -263,7 +261,7 @@ def list_wagons(operation_id: int, current_user: User = Depends(get_current_user
     op = db.query(Operation).filter(Operation.id == operation_id).first()
     if not op:
         raise HTTPException(status_code=404, detail="Operation not found.")
-    enforce_depot_access(current_user, op.depot_id)
+    enforce_operation_access(current_user, op)
     wagons = db.query(RailwayWagon).filter(RailwayWagon.operation_id == operation_id).order_by(RailwayWagon.id).all()
     return [
         {
@@ -300,11 +298,12 @@ def create_wagon(
     op = db.query(Operation).filter(Operation.id == payload.operation_id).first()
     if not op:
         raise HTTPException(status_code=404, detail="Operation not found.")
-    enforce_depot_access(current_user, op.depot_id)
+    enforce_operation_access(current_user, op)
     if op.is_locked:
         raise HTTPException(status_code=403, detail="Operation is locked.")
 
     wno = payload.wagon_number.strip().upper()
+    enforce_operation_links(db, op, rake_id=payload.rake_id)
     if db.query(RailwayWagon).filter(RailwayWagon.operation_id == op.id, RailwayWagon.wagon_number == wno).first():
         raise HTTPException(status_code=409, detail=f"Wagon {wno} already exists in this operation.")
 
@@ -340,6 +339,7 @@ XLSX_MEDIA = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
 
 def _check_wagon_import_access(user: User, op: Operation):
+    enforce_operation_access(user, op)
     allowed = get_allowed_depot_ids(user)
     if allowed is not None and (op.depot_id not in allowed
         or op.operation_kind.lower() not in (user.module_permissions or [])):
@@ -404,7 +404,7 @@ async def preview_dispatch_sheet(file: UploadFile = File(...), current_user: Use
 @router.post("/receipt-with-dispatch-sheet", status_code=201)
 async def create_receipt_with_dispatch_sheet(
     request: Request, payload: str = Form(...), file: UploadFile = File(...),
-    current_user: User = Depends(get_current_user), db: Session = Depends(get_db),
+    current_user: User = Depends(require_admin), db: Session = Depends(get_db),
 ):
     _check_dispatch_access(current_user)
     try:
@@ -536,7 +536,7 @@ def update_wagon(
     w = db.query(RailwayWagon).filter(RailwayWagon.id == wagon_id).first()
     if not w:
         raise HTTPException(status_code=404, detail="Wagon not found.")
-    enforce_depot_access(current_user, w.operation.depot_id)
+    enforce_operation_access(current_user, w.operation)
     if w.operation.is_locked or w.status == "VERIFIED":
         if not (current_user.role and current_user.role.code == "ADMIN"):
             raise HTTPException(status_code=403, detail="Verified/locked wagon cannot be modified by field user.")
@@ -584,7 +584,7 @@ def get_wagon_reconciliation(wagon_id: int, current_user: User = Depends(get_cur
     w = db.query(RailwayWagon).filter(RailwayWagon.id == wagon_id).first()
     if not w:
         raise HTTPException(status_code=404, detail="Wagon not found.")
-    enforce_depot_access(current_user, w.operation.depot_id)
+    enforce_operation_access(current_user, w.operation)
     recon = reconcile_wagon(db, w)
     db.commit()
     return recon
@@ -601,7 +601,8 @@ def create_gang_allocation(
     op = db.query(Operation).filter(Operation.id == payload.operation_id).first()
     if not op:
         raise HTTPException(status_code=404, detail="Operation not found.")
-    enforce_depot_access(current_user, op.depot_id)
+    enforce_operation_access(current_user, op)
+    enforce_operation_links(db, op, wagon_ids=payload.wagon_ids)
     if op.is_locked:
         raise HTTPException(status_code=403, detail="Operation is locked.")
 
@@ -689,6 +690,7 @@ def assign_receipt_wagon(
     op = db.query(Operation).filter(Operation.id == operation_id).with_for_update().first()
     if not op:
         raise HTTPException(404, "Operation not found.")
+    enforce_operation_access(current_user, op)
     allowed = get_allowed_depot_ids(current_user)
     if allowed is not None and (op.depot_id not in allowed or "receipt" not in (current_user.module_permissions or [])):
         raise HTTPException(403, "Receipt access is required for this depot.")
@@ -746,6 +748,7 @@ def assign_issue_truck(
     op = db.query(Operation).filter(Operation.id == operation_id).with_for_update().first()
     if not op:
         raise HTTPException(404, "Operation not found.")
+    enforce_operation_access(current_user, op)
     allowed = get_allowed_depot_ids(current_user)
     if allowed is not None and (op.depot_id not in allowed or "issue" not in (current_user.module_permissions or [])):
         raise HTTPException(403, "Issue access is required for this depot.")
@@ -796,7 +799,7 @@ def update_gang_allocation(
         raise HTTPException(status_code=404, detail="Gang assignment not found.")
     op = db.query(Operation).filter(Operation.id == ga.operation_id).first()
     if op:
-        enforce_depot_access(current_user, op.depot_id)
+        enforce_operation_access(current_user, op)
         if op.operation_kind == "ISSUE":
             if get_allowed_depot_ids(current_user) is not None and "issue" not in (current_user.module_permissions or []):
                 raise HTTPException(403, "Issue access is required for this depot.")
@@ -849,7 +852,7 @@ def live_operation_monitor(operation_id: int, current_user: User = Depends(get_c
     op = db.query(Operation).filter(Operation.id == operation_id).first()
     if not op:
         raise HTTPException(status_code=404, detail="Operation not found.")
-    enforce_depot_access(current_user, op.depot_id)
+    enforce_operation_access(current_user, op)
 
     assignments = db.query(GangAssignment).filter(GangAssignment.operation_id == operation_id).order_by(GangAssignment.id.desc()).all()
     rows = []
@@ -883,7 +886,7 @@ def list_operation_transactions(operation_id: int, current_user: User = Depends(
     op = db.query(Operation).filter(Operation.id == operation_id).first()
     if not op:
         raise HTTPException(status_code=404, detail="Operation not found.")
-    enforce_depot_access(current_user, op.depot_id)
+    enforce_operation_access(current_user, op)
     txns = db.query(HandlingTransaction).filter(HandlingTransaction.operation_id == operation_id).order_by(HandlingTransaction.id.desc()).all()
     return [
         {
@@ -929,7 +932,8 @@ def create_handling_transaction(
     op = db.query(Operation).filter(Operation.id == payload.operation_id).first()
     if not op:
         raise HTTPException(status_code=404, detail="Operation not found.")
-    enforce_depot_access(current_user, op.depot_id)
+    enforce_operation_access(current_user, op)
+    enforce_operation_links(db, op, wagon_ids=[payload.wagon_id] if payload.wagon_id is not None else [], truck_trip_id=payload.truck_trip_id)
     if op.is_locked:
         raise HTTPException(status_code=403, detail="Operation is locked.")
 
@@ -1037,7 +1041,7 @@ def update_handling_transaction(
     txn = db.query(HandlingTransaction).filter(HandlingTransaction.id == txn_id).first()
     if not txn:
         raise HTTPException(status_code=404, detail="Transaction not found.")
-    enforce_depot_access(current_user, txn.depot_id)
+    enforce_operation_access(current_user, txn.operation)
 
     if txn.is_locked or txn.approval_status in ("VERIFIED", "APPROVED"):
         raise HTTPException(
@@ -1206,6 +1210,10 @@ def authorize_transaction_correction(
 
 @router.get("/transactions/{txn_id}/revisions")
 def get_transaction_revisions(txn_id: int, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    txn = db.get(HandlingTransaction, txn_id)
+    if not txn:
+        raise HTTPException(404, "Transaction not found.")
+    enforce_operation_access(current_user, txn.operation)
     revs = (
         db.query(HandlingTransactionRevision)
         .filter(HandlingTransactionRevision.transaction_id == txn_id)
@@ -1237,7 +1245,7 @@ def operation_workflow_action(
     op = db.query(Operation).filter(Operation.id == operation_id).first()
     if not op:
         raise HTTPException(status_code=404, detail="Operation not found.")
-    enforce_depot_access(current_user, op.depot_id)
+    enforce_operation_access(current_user, op)
 
     act = payload.action.upper()
     is_admin = bool(current_user.role and current_user.role.code == "ADMIN")

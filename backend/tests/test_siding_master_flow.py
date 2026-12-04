@@ -20,7 +20,7 @@ def test_new_siding_requires_active_depot_and_is_available_for_receipt(client, s
         "contractor_id": seeded_env["contractor"]["id"], "depot_id": payload["depot_id"],
         "commencement_date": "2026-01-01", "expiry_date": "2027-12-31",
     }).json()
-    op = client.post("/api/v1/operations", headers=field, json={
+    op = client.post("/api/v1/operations", headers=seeded_env["admin_headers"], json={
         "operation_kind": "RECEIPT", "operation_subtype": "RAILWAY_RECEIPT",
         "operation_date": "2026-12-04", "depot_id": payload["depot_id"],
         "contractor_id": seeded_env["contractor"]["id"], "contract_id": contract["id"],

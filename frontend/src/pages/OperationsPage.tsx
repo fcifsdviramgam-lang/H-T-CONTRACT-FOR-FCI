@@ -143,7 +143,7 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({ kind, user, mast
 
   const handleCreateOp = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (createPending.current) return;
+    if (user.role !== "ADMIN" || createPending.current) return;
     setErr("");
     if (!selectedContract || contractProblem) {
       setErr(contractProblem || "Select a contract before creating the operation.");
@@ -423,7 +423,7 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({ kind, user, mast
       {err && <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-sm text-red-700">{err}</div>}
 
       {/* Create Operation Card */}
-      <form aria-label={`Create ${kind === "RECEIPT" ? "Receipt" : "Issue"} Operation`} onSubmit={handleCreateOp} className="bg-white rounded-xl border border-slate-200 p-4 space-y-3">
+      {user.role === "ADMIN" ? <form aria-label={`Create ${kind === "RECEIPT" ? "Receipt" : "Issue"} Operation`} onSubmit={handleCreateOp} className="bg-white rounded-xl border border-slate-200 p-4 space-y-3">
         <h2 className="text-sm font-bold text-slate-800 flex items-center gap-2">
           <Plus className="w-4 h-4 text-fci-700" /> Create {kind === "RECEIPT" ? "Receipt" : "Issue"} Operation
         </h2>
@@ -519,11 +519,14 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({ kind, user, mast
           </div>
         </details>
         </fieldset>
-      </form>
+      </form> : <p className="rounded-xl border border-slate-200 bg-white p-4 text-sm text-slate-700">
+        Select an operation created by your administrator to assign gangs and trucks and record completed work.
+      </p>}
 
       {/* Active Operations List */}
       <div className="bg-white rounded-xl border border-slate-200 p-4">
         <h3 className="text-sm font-bold text-slate-800 mb-3">Existing {kind} Operations</h3>
+        {!ops.length && <p className="text-sm text-slate-500">{user.role === "ADMIN" ? "No operations yet. Create one above." : "No administrator-created operations are available for your assigned depots. Contact your administrator."}</p>}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
           {ops.map((o) => (
             <button
