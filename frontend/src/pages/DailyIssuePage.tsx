@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from "react"
 import { apiFetch } from "../services/api";
 import { operationContractProblem, selectableOperationContracts } from "../services/operationContracts";
 import type { AuthUser, MasterBundle } from "../types";
+import { IssueGangWorkDone, type ReceiptGangWork } from "../components/ReceiptGangWorkDone";
 
 type Issue = { id: number; operation_number: string; operation_date: string; depot_id: number; depot_name?: string;
   contractor_id: number; contract_number?: string; commodity_name?: string; actual_physical_bags: number;
@@ -24,6 +25,8 @@ export function DailyIssuePage({ user, masters, onRefreshMasters }: {
   const [issues, setIssues] = useState<Issue[]>([]);
   const [selected, setSelected] = useState<Issue | null>(null);
   const [entries, setEntries] = useState<Entry[]>([]);
+  const [workRows, setWorkRows] = useState<ReceiptGangWork[]>([]);
+  const [selectedWork, setSelectedWork] = useState<ReceiptGangWork | null>(null);
   const [gangs, setGangs] = useState<Gang[]>([]);
   const [trucks, setTrucks] = useState<Truck[]>([]);
   const [gangId, setGangId] = useState("");
@@ -37,12 +40,11 @@ export function DailyIssuePage({ user, masters, onRefreshMasters }: {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const mutationPending = useRef(false);
-  const requestKey = useRef("");
   const dayRequest = useRef(0);
   const selectionRequest = useRef(0);
   const activeDay = useRef(day);
   activeDay.current = day;
-  const busy = creating || saving || workflowBusy;
+  const busy = creating || saving || workflowBusy || selectedWork !== null;
   const contracts = selectableOperationContracts(masters);
   const contract = contracts.find((c) => String(c.id) === contractId);
   const contractProblem = contract ? operationContractProblem(contract, depotId, String(contract.contractor_id), day) : "";
@@ -51,6 +53,9 @@ export function DailyIssuePage({ user, masters, onRefreshMasters }: {
   const truckOptions = trucks.filter((t) => selected && t.contractor_id === selected.contractor_id && t.status !== "UNAVAILABLE");
   const loads = entries.filter((entry) => entry.activity_code === "GODOWN_TO_TRUCK_LOADING"
     && entry.truck_id && entry.gang_id && entry.approval_status !== "CANCELLED");
+  const allotments = workRows.filter((row) => row.activity_code === "GODOWN_TO_TRUCK_LOADING");
+  const loadingActivity = masters.activityTypes.find((activity) => activity.code === "GODOWN_TO_TRUCK_LOADING"
+    && (activity.category === "ISSUE" || activity.category === "BOTH"));
 
   const loadResources = useCallback(async () => {
     const [g, t] = await Promise.all([apiFetch<Gang[]>("/api/v1/labour/gangs"), apiFetch<Truck[]>("/api/v1/trucks")]);
@@ -70,8 +75,8 @@ export function DailyIssuePage({ user, masters, onRefreshMasters }: {
   }, [loadResources, onRefreshMasters]);
   useEffect(() => {
     selectionRequest.current += 1;
-    setSelected(null); setEntries([]); setIssues([]); setGangId(""); setTruckId(""); setBags("");
-    setSelectionLoading(false); setNotice(""); setError(""); requestKey.current = "";
+    setSelected(null); setEntries([]); setWorkRows([]); setSelectedWork(null); setIssues([]); setGangId(""); setTruckId(""); setBags("");
+    setSelectionLoading(false); setNotice(""); setError("");
     void loadDay().catch((e) => setError(e.message || "Could not load daily issues."));
   }, [loadDay]);
 
@@ -79,15 +84,16 @@ export function DailyIssuePage({ user, masters, onRefreshMasters }: {
     const request = ++selectionRequest.current;
     setSelectionLoading(true);
     if (resetForm) {
-      setSelected(null); setEntries([]); setGangId(""); setTruckId(""); setBags(""); requestKey.current = "";
+      setSelected(null); setEntries([]); setWorkRows([]); setSelectedWork(null); setGangId(""); setTruckId(""); setBags("");
     }
     try {
-      const [detail, transactions] = await Promise.all([
+      const [detail, transactions, work] = await Promise.all([
         apiFetch<Issue>(`/api/v1/operations/${issue.id}`, { cache: "no-store" }),
         apiFetch<Entry[]>(`/api/v1/operations/${issue.id}/transactions`, { cache: "no-store" }),
+        apiFetch<ReceiptGangWork[]>(`/api/v1/operations/${issue.id}/live-monitor`, { cache: "no-store" }),
       ]);
       if (request === selectionRequest.current && activeDay.current === detail.operation_date) {
-        setSelected(detail); setEntries(transactions);
+        setSelected(detail); setEntries(transactions); setWorkRows(work);
       }
     } finally { if (request === selectionRequest.current) setSelectionLoading(false); }
   }
@@ -104,33 +110,35 @@ export function DailyIssuePage({ user, masters, onRefreshMasters }: {
       const issue = await apiFetch<Issue>("/api/v1/operations/daily-issue", { method: "POST", body: JSON.stringify({
         operation_date: day, depot_id: Number(depotId), contract_id: contract.id, commodity_id: Number(commodityId),
       }) });
-      setNotice(`${issue.reused ? "Opened" : "Created"} ${issue.operation_number}. Add the gang, truck and actual bags loaded below.`);
+      setNotice(`${issue.reused ? "Opened" : "Created"} ${issue.operation_number}. Allot the gang, truck and bags below.`);
       try { await loadDay(); await openIssue(issue); }
       catch { setError("Daily issue saved. Refresh the day and reopen it to add loading entries."); }
     } catch (e) { setError(e instanceof Error ? e.message : "Could not open the daily issue."); }
     finally { mutationPending.current = false; setCreating(false); }
   }
 
-  async function recordLoad(event: FormEvent) {
+  async function allotWork(event: FormEvent) {
     event.preventDefault();
-    if (!selected || selected.operation_date !== day || selected.is_locked || selectionLoading || mutationPending.current) return;
+    if (!selected || selected.operation_date !== day || selected.is_locked || selectionLoading || selectedWork || mutationPending.current) return;
     setError(""); setNotice("");
     const quantity = Number(bags);
-    if (!gangOptions.some((g) => String(g.id) === gangId) || !truckOptions.some((t) => String(t.id) === truckId)
+    if (!loadingActivity || !gangOptions.some((g) => String(g.id) === gangId) || !truckOptions.some((t) => String(t.id) === truckId)
       || !/^\d+$/.test(bags) || !Number.isSafeInteger(quantity) || quantity < 1 || quantity > 2147483647) {
-      setError("Select a gang and truck, and enter bags loaded as a positive whole number."); return;
+      setError("Select a gang and truck, and enter allotted bags as a positive whole number."); return;
     }
     mutationPending.current = true; setSaving(true);
-    requestKey.current ||= `issue-load-${crypto.randomUUID()}`;
     try {
-      await apiFetch(`/api/v1/operations/${selected.id}/issue-loads`, { method: "POST", body: JSON.stringify({
-        gang_id: Number(gangId), truck_id: Number(truckId), bags_loaded: quantity, idempotency_key: requestKey.current,
+      await apiFetch(`/api/v1/operations/${selected.id}/issue-truck-assignments`, { method: "POST", body: JSON.stringify({
+        gang_id: Number(gangId), truck_id: Number(truckId), planned_bags: quantity, activity_type_id: loadingActivity.id,
       }) });
-      setNotice(`Recorded ${quantity} bags loaded.`); setBags(""); requestKey.current = "";
+      setNotice(`Allotted ${quantity} bags. Record actual loading when the gang finishes.`); setBags("");
       try {
-        await openIssue(selected, false); await loadDay();
-      } catch { setError("Loading saved. Refresh the day to see the updated totals."); }
-    } catch (e) { setError(e instanceof Error ? e.message : "Could not save loading. Retry the same entry."); }
+        await openIssue(selected, false); await loadDay(); await loadResources();
+      } catch { setError("Allotment saved. Refresh the day to see it in the work table."); }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not save the allotment. Refresh the day and check its work table.");
+      try { await openIssue(selected, false); } catch { /* Keep the entered bags for retry. */ }
+    }
     finally { mutationPending.current = false; setSaving(false); }
   }
 
@@ -148,7 +156,7 @@ export function DailyIssuePage({ user, masters, onRefreshMasters }: {
   return <div className="space-y-5">
     <section className="rounded-xl border border-fci-600/20 bg-fci-50 p-4 flex flex-wrap items-center justify-between gap-3">
       <div><h1 className="text-xl font-bold text-fci-900">Daily Issue Operation</h1>
-        <p className="text-sm text-fci-900 mt-1">{user.role === "ADMIN" ? "Create the day’s issue for users to record each gang, truck and actual bags loaded." : "Select an issue created by your administrator, then record each gang, truck and actual bags loaded."}</p></div>
+        <p className="text-sm text-fci-900 mt-1">{user.role === "ADMIN" ? "Create the day’s issue for users to allot gangs, trucks and bags, then record actual loading." : "Select an issue created by your administrator, allot a gang, truck and bags, then record actual loading."}</p></div>
       <label className="text-xs font-semibold text-slate-700">Issue date (IST)
         <input aria-label="Issue date (IST)" type="date" required value={day} disabled={busy} className={field} onChange={(e) => { if (e.target.value) setDay(e.target.value); }} />
       </label>
@@ -195,23 +203,41 @@ export function DailyIssuePage({ user, masters, onRefreshMasters }: {
     {selected && <section className={card}>
       <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="font-bold">{selected.operation_number}</h2>
         <p className="text-sm text-slate-600">{selected.operation_date} · {selected.depot_name} · {selected.commodity_name} · {selected.status}</p></div>
-        <div className="flex gap-5 text-sm"><p><b className="block text-lg text-fci-800">{loads.reduce((sum, entry) => sum + entry.actual_bags, 0)}</b>Bags loaded</p>
+        <div className="flex gap-5 text-sm"><p><b className="block text-lg">{allotments.filter((row) => row.status !== "CANCELLED").reduce((sum, row) => sum + row.planned_bags, 0)}</b>Bags allotted</p>
+          <p><b className="block text-lg text-fci-800">{loads.reduce((sum, entry) => sum + entry.actual_bags, 0)}</b>Bags loaded</p>
           <p><b className="block text-lg">{loads.length}</b>Loading entries</p></div></div>
-      <form aria-label="Record issue loading" onSubmit={recordLoad} className="border-t pt-3 space-y-3">
-        <h3 className="text-sm font-semibold">2. Gang, truck and bags loaded</h3>
-        <p className="text-xs text-slate-600">Save the actual bags loaded into this truck. Each entry records completed loading and one physical issue, pending administrator verification.</p>
+      <form aria-label="Allot issue gang and truck" onSubmit={allotWork} className="border-t pt-3 space-y-3">
+        <h3 className="text-sm font-semibold">2. Allot gang, truck and bags</h3>
+        <p className="text-xs text-slate-600">Save planned loading for this gang and truck. Allotting bags does not record actual loading or change stock.</p>
         {selected.is_locked && <p role="status" className="text-sm text-amber-800">This issue is locked. Ask your administrator to return it for correction.</p>}
         {!gangOptions.length && <p role="status" className="text-sm text-amber-800">Add an active gang for this contractor and depot in Labour Management.</p>}
         {!truckOptions.length && <p role="status" className="text-sm text-amber-800">Add an active truck for this contractor in Truck Management.</p>}
-        <fieldset disabled={busy || selectionLoading || selected.is_locked || !gangOptions.length || !truckOptions.length} className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4 disabled:opacity-60">
+        {!loadingActivity && <p role="status" className="text-sm text-amber-800">Truck loading activity is unavailable. Refresh Master data or contact your administrator.</p>}
+        <fieldset disabled={busy || selectionLoading || selected.is_locked || !gangOptions.length || !truckOptions.length || !loadingActivity} className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4 disabled:opacity-60">
           <label className="text-xs font-medium">Gang<select className={field} required value={gangId} onChange={(e) => setGangId(e.target.value)}>
             <option value="">Select gang</option>{gangOptions.map((g) => <option key={g.id} value={g.id}>{g.gang_code} – {g.gang_name}</option>)}</select></label>
           <label className="text-xs font-medium">Truck<select className={field} required value={truckId} onChange={(e) => setTruckId(e.target.value)}>
             <option value="">Select truck</option>{truckOptions.map((t) => <option key={t.id} value={t.id}>{t.registration_number}</option>)}</select></label>
-          <label className="text-xs font-medium">Bags loaded<input className={field} required type="number" inputMode="numeric" min="1" max="2147483647" step="1" value={bags} onChange={(e) => setBags(e.target.value)} /></label>
-          <button type="submit" className="touch-btn bg-fci-700 text-white text-sm self-end">{saving ? "Saving…" : "Save Loaded Bags"}</button>
+          <label className="text-xs font-medium">Allotted bags<input className={field} required type="number" inputMode="numeric" min="1" max="2147483647" step="1" value={bags} onChange={(e) => setBags(e.target.value)} /></label>
+          <button type="submit" className="touch-btn bg-fci-700 text-white text-sm self-end">{saving ? "Saving…" : "Allot Gang and Truck"}</button>
         </fieldset>
       </form>
+      {selectedWork && <IssueGangWorkDone key={`${selected.id}-${selectedWork.id}`} assignment={selectedWork} locked={selected.is_locked}
+        issueDate={selected.operation_date} onCancel={() => setSelectedWork(null)} onSaved={async () => {
+          await openIssue(selected, false); await loadDay(); await loadResources();
+          setSelectedWork(null); setNotice("Actual loading recorded and allotment completed. Ready for administrator verification.");
+        }} />}
+      <div className="overflow-x-auto"><table aria-label="Issue gang and truck allotments" className="w-full text-sm text-left border-collapse">
+        <thead><tr className="bg-slate-100"><th className="p-2 border">Gang</th><th className="p-2 border">Truck</th>
+          <th className="p-2 border">Allotted bags</th><th className="p-2 border">Actual bags loaded</th><th className="p-2 border">Remaining bags</th>
+          <th className="p-2 border">Status</th><th className="p-2 border">Action</th></tr></thead>
+        <tbody>{allotments.length ? allotments.map((row) => <tr key={row.id}>
+          <td className="p-2 border">{row.gang_code}</td><td className="p-2 border">{row.truck_number}</td>
+          <td className="p-2 border">{row.planned_bags}</td><td className="p-2 border">{row.actual_bags}</td><td className="p-2 border">{Math.max(0, row.planned_bags - row.actual_bags)}</td>
+          <td className="p-2 border">{row.status}</td><td className="p-2 border">{["ASSIGNED", "IN_PROGRESS"].includes(row.status) && <button type="button"
+            disabled={busy || selectionLoading || selected.is_locked} onClick={() => setSelectedWork(row)} className="touch-btn bg-fci-700 text-white text-xs disabled:opacity-50">Record actual loading</button>}</td>
+        </tr>) : <tr><td colSpan={7} className="p-3 border text-slate-500">No allotments yet. Allot a gang, truck and bags above.</td></tr>}</tbody>
+      </table></div>
       <div className="overflow-x-auto"><table aria-label="Daily loading entries" className="w-full text-sm text-left border-collapse">
         <thead><tr className="bg-slate-100"><th className="p-2 border">Entry</th><th className="p-2 border">Gang</th><th className="p-2 border">Truck</th><th className="p-2 border">Bags loaded</th><th className="p-2 border">Verification</th></tr></thead>
         <tbody>{loads.length ? loads.map((entry) => <tr key={entry.id}><td className="p-2 border">{entry.transaction_code}</td><td className="p-2 border">{entry.gang_code}</td>

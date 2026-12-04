@@ -805,7 +805,7 @@ def update_gang_allocation(
             raise HTTPException(403, "Access to this operation's work module is required.")
         if op.is_locked:
             raise HTTPException(403, "Operation is locked.")
-        recorded = db.query(HandlingTransaction.id).filter_by(idempotency_key=f"receipt-gang-work:{ga.id}").first()
+        recorded = db.query(HandlingTransaction.id).filter_by(idempotency_key=f"{op.operation_kind.lower()}-gang-work:{ga.id}").first()
         if recorded and (("actual_bags" in payload and payload["actual_bags"] != ga.actual_bags)
             or (payload.get("status") and str(payload["status"]).upper() != ga.status)):
             raise HTTPException(409, "This work has been recorded. Use the administrator's transaction correction workflow.")
@@ -867,10 +867,10 @@ def live_operation_monitor(operation_id: int, current_user: User = Depends(get_c
 
     assignments = db.query(GangAssignment).filter(GangAssignment.operation_id == operation_id).order_by(GangAssignment.id.desc()).all()
     work_records = {txn.idempotency_key: txn for txn in db.query(HandlingTransaction).filter(
-        HandlingTransaction.operation_id == operation_id, HandlingTransaction.idempotency_key.like("receipt-gang-work:%")).all()}
+        HandlingTransaction.operation_id == operation_id, HandlingTransaction.idempotency_key.like(f"{op.operation_kind.lower()}-gang-work:%")).all()}
     rows = []
     for a in assignments:
-        work_record = work_records.get(f"receipt-gang-work:{a.id}")
+        work_record = work_records.get(f"{op.operation_kind.lower()}-gang-work:{a.id}")
         actual_bags = work_record.actual_bags if work_record else a.actual_bags
         w = db.query(RailwayWagon).filter(RailwayWagon.id == a.wagon_id).first() if a.wagon_id else None
         g = db.query(LabourGang).filter(LabourGang.id == a.gang_id).first()

@@ -13,7 +13,7 @@ vi.mock("../pages/DashboardPage", () => ({ DashboardPage: () => <div>Work dashbo
 const api = vi.mocked(apiFetch);
 const masters: MasterBundle = { depots: [{ id: 1, code: "D1", name: "Assigned depot" }], sidings: [], godowns: [],
   contractors: [{ id: 2, code: "C2", name: "Contractor" }],
-  commodities: [{ id: 3, code: "RICE", name: "Rice", default_bag_weight_kg: "50" }], contracts: [], activityTypes: [] };
+  commodities: [{ id: 3, code: "RICE", name: "Rice", default_bag_weight_kg: "50" }], contracts: [], activityTypes: [{ id: 8, code: "GODOWN_TO_TRUCK_LOADING", name: "Truck loading", category: "ISSUE", is_composite: false }] };
 const day = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
 const issue = { id: 10, operation_number: "ISS-ADMIN-10", operation_date: day, operation_kind: "ISSUE", depot_id: 1,
   depot_name: "Assigned depot", contractor_id: 2, contract_number: "ADMIN-CONTRACT", commodity_name: "Rice",
@@ -28,7 +28,7 @@ beforeEach(() => {
     const routes: Record<string, unknown> = {
       "/api/v1/masters/depots": masters.depots, "/api/v1/masters/sidings": [], "/api/v1/masters/godowns": [],
       "/api/v1/masters/commodities": masters.commodities, "/api/v1/masters/contractors": masters.contractors,
-      "/api/v1/contracts": [], "/api/v1/masters/activity-types": [],
+      "/api/v1/contracts": [], "/api/v1/masters/activity-types": masters.activityTypes,
       "/api/v1/labour/gangs": [{ id: 6, gang_code: "G6", gang_name: "Work gang", contractor_id: 2, assigned_depot_id: 1, availability_status: "AVAILABLE" }],
       "/api/v1/trucks": [{ id: 7, registration_number: "GJ00WR0001", contractor_id: 2, status: "AVAILABLE" }],
     };
@@ -71,14 +71,14 @@ describe("user work access", () => {
     fireEvent.click((await screen.findAllByRole("button", { name: "Issue Operation" }))[0]);
     expect(screen.queryByText(/No work functions are enabled for your account/)).toBeNull();
     fireEvent.click(await screen.findByRole("button", { name: /ISS-ADMIN-10/ }));
-    await screen.findByRole("form", { name: "Record issue loading" });
-    expect((screen.getByLabelText("Bags loaded").closest("fieldset") as HTMLFieldSetElement).disabled).toBe(false);
+    await screen.findByRole("form", { name: "Allot issue gang and truck" });
+    expect((screen.getByLabelText("Allotted bags").closest("fieldset") as HTMLFieldSetElement).disabled).toBe(false);
     expect(screen.queryByRole("form", { name: "Open daily issue" })).toBeNull();
     expect(api.mock.calls.some(([path, options]) => path === "/api/v1/operations/daily-issue" && options?.method === "POST")).toBe(false);
     fieldUser = { ...fieldUser, module_permissions: ["labour"] };
     fireEvent.click(screen.getByRole("button", { name: "Refresh access" }));
     await waitFor(() => expect(screen.queryByRole("button", { name: "Issue Operation" })).toBeNull());
-    expect(screen.queryByRole("form", { name: "Record issue loading" })).toBeNull();
+    expect(screen.queryByRole("form", { name: "Allot issue gang and truck" })).toBeNull();
     expect(screen.getByText("Work dashboard")).toBeTruthy();
   });
 });
