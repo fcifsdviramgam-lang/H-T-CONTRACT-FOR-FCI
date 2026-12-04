@@ -6,6 +6,7 @@ import { Layout } from "./components/Layout";
 import { LoginPage } from "./pages/LoginPage";
 import { DashboardPage } from "./pages/DashboardPage";
 import { OperationsPage } from "./pages/OperationsPage";
+import { DailyIssuePage } from "./pages/DailyIssuePage";
 import { LabourManagementPage, TruckManagementPage } from "./pages/LabourTruckPage";
 import { WorkslipManagementPage, BillManagementPage, ContractRatePage } from "./pages/AdminBillingPage";
 import { UserManagementPage, ReportsMISPage, AuditTrailPage, SettingsPage } from "./pages/AdminGovernancePage";
@@ -141,7 +142,7 @@ export default function App() {
         <OperationsPage key="RECEIPT" onRefreshMasters={loadMasters} kind="RECEIPT" user={user} masters={masters} lang={lang} onOfflineQueued={() => setOfflineCount(getOfflineQueue().length)} />
       )}
       {activeTab === "issue" && (
-        <OperationsPage key="ISSUE" onRefreshMasters={loadMasters} kind="ISSUE" user={user} masters={masters} lang={lang} onOfflineQueued={() => setOfflineCount(getOfflineQueue().length)} />
+        <DailyIssuePage user={user} masters={masters} onRefreshMasters={loadMasters} />
       )}
       {activeTab === "labour" && <LabourManagementPage masters={masters} />}
       {activeTab === "truck" && <TruckManagementPage masters={masters} canImport={user.role === "ADMIN"} />}

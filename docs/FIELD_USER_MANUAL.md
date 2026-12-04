@@ -18,11 +18,10 @@
 4. Tap **Submit to Admin** once unloading and reconciliation are complete.
 
 ## 3. Railway & Road Issue Operations
-1. Open **Issue Operation** and create a dispatch operation (Railway Dispatch / Road Dispatch / Depot-to-Depot Transfer).
-2. Add target railway wagons and open **Gang-to-Wagon & Truck Allocation**:
-   - Select one gang, one or multiple wagons, and one or multiple trucks (supports 1-to-1, 1-to-many, many-to-1, and many-to-many).
-   - Monitor progress live in the **Live Monitor** table (Pending / In Progress / Completed indicators).
-3. Record handling transactions and truck trips; reconcile wagon loaded bags against truck trips, then submit to Administrator.
+1. Open **Issue Operation**, choose **Issue date (IST)**, and select the contract, depot and commodity. Select **Create / Open Daily Issue**. Opening the same date, depot, contract and commodity reuses that day's operation.
+2. Select **Gang**, **Truck**, and **Bags loaded**, then select **Save Loaded Bags**. This records actual completed loading, the gang/truck work record and one physical issue. The entered bags remain pending administrator verification. Add another entry for each completed loading; retries do not duplicate the saved entry.
+3. Review the day's loading table and totals, then select **Submit Day for Verification**. An administrator can approve the day or return it for correction. Approved days are locked against further loading.
+4. Issue has no sheet uploads or wagon-entry steps. Historical operations remain listed under their recorded date. Receipt retains dispatch-sheet upload.
 
 ## 4. Labour & Truck Management
 - **Labour Management**: Register labourers and gangs, mark **Bulk Gang Present** attendance in one tap, and track gang productivity.
