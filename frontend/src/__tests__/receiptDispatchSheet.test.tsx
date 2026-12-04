@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { OperationsPage } from "../pages/OperationsPage";
 import { ReceiptWagonAssignment } from "../components/ReceiptWagonAssignment";
+import { WagonExcelImport } from "../components/WagonExcelImport";
 import { apiFetch } from "../services/api";
 import type { AuthUser, MasterBundle } from "../types";
 
@@ -49,6 +50,41 @@ async function upload() {
 }
 
 describe("receipt dispatch sheet", () => {
+  it("uploads an FCI dispatch workbook through an existing receipt's wagon importer", async () => {
+    const onImported = vi.fn().mockResolvedValue(undefined);
+    api.mockImplementation(async (_path, options) => {
+      const dryRun = (options?.body as FormData).get("preview") === "true";
+      return { ...preview, imported: dryRun ? 0 : 1, source_sheet: "Wagon Statement", source_format: "FCI consolidated wagon statement",
+        weight_basis: "Net weight", original_bags: 117, made_up_bags: 3, receipt_totals_updated: !dryRun };
+    });
+    render(<WagonExcelImport operationId={10} locked={false} onImported={onImported} />);
+    const file = new File(["fixture"], "centre-dispatch.xlsx");
+    fireEvent.change(screen.getByLabelText("Wagon workbook"), { target: { files: [file] } });
+    fireEvent.click(screen.getByRole("button", { name: "Preview wagons" }));
+    await screen.findByText(/Source: Wagon Statement/);
+    expect(screen.getByText("117 original bags + 3 made-up bags.")).toBeTruthy();
+    expect(screen.getByText(/00123456789: ready · 120 bags · 6.6667 MT/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Import 1 wagons" }));
+    await waitFor(() => expect(onImported).toHaveBeenCalledOnce());
+    expect(screen.getByText(/Receipt planned totals updated/)).toBeTruthy();
+    expect(api.mock.calls.map(([path]) => path)).toEqual([
+      "/api/v1/operations/10/wagons/import-excel", "/api/v1/operations/10/wagons/import-excel",
+    ]);
+    expect((api.mock.calls[0][1]?.body as FormData).get("file")).toBe(file);
+    expect((api.mock.calls[1][1]?.body as FormData).get("preview")).toBe("false");
+  });
+
+  it("blocks existing-receipt import when a wagon has conflicting quantities", async () => {
+    api.mockResolvedValue({ ready: 1, invalid: 1, imported: 0, rows: [
+      { row: 16, status: "invalid", detail: "This wagon already exists with different bags or weight." },
+    ] });
+    render(<WagonExcelImport operationId={10} locked={false} onImported={vi.fn()} />);
+    fireEvent.change(screen.getByLabelText("Wagon workbook"), { target: { files: [new File(["fixture"], "centre.xlsx")] } });
+    fireEvent.click(screen.getByRole("button", { name: "Preview wagons" }));
+    const button = await screen.findByRole("button", { name: "Import 1 wagons" });
+    expect((button as HTMLButtonElement).disabled).toBe(true);
+  });
+
   it("shows the FCI source sheet, net weight basis and made-up bag breakdown", async () => {
     const normal = api.getMockImplementation()!;
     api.mockImplementation(async (path, options) => path === "/api/v1/operations/dispatch-sheet/preview" ? {

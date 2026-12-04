@@ -12,7 +12,7 @@ from alembic.operations import Operations
 from fastapi import HTTPException
 from openpyxl import Workbook
 
-from app.models import Operation, RailwayWagon
+from app.models import Operation, RailwayWagon, PhysicalMovement, HandlingTransaction
 from app.services.dispatch_sheet import read_dispatch_sheet
 from .test_receipt_dispatch_sheet import payload, post_receipt
 
@@ -93,6 +93,65 @@ def test_fci_receipt_persists_exact_weights_and_bag_totals(client, seeded_env, d
     assert wagons[0].expected_weight_mt == Decimal("62.76108")
     assert sum(w.expected_weight_mt for w in wagons) == Decimal(op["expected_weight_mt"])
     assert wagons[1].expected_bags == 1284 and "made-up bags: 3" in wagons[1].remarks
+
+
+def test_existing_receipt_import_accepts_original_dispatch_workbook(client, seeded_env, db_session):
+    auth = seeded_env["field_headers"]
+    created = client.post("/api/v1/operations", headers=auth, json=payload(seeded_env, expected_bags=1000))
+    assert created.status_code == 201
+    op_id = created.json()["id"]
+    path = f"/api/v1/operations/{op_id}/wagons/import-excel"
+    content = fci_workbook()
+    def upload(preview):
+        return client.post(path, headers=auth, data={"preview": str(preview).lower()}, files={"file": ("centre-dispatch.xlsx", content)})
+    trial = upload(True)
+    assert trial.status_code == 200, trial.text
+    assert trial.json()["ready"] == 2 and trial.json()["source_sheet"] == "Wagon Statement"
+    assert trial.json()["total_bags"] == 2558 and trial.json()["weight_basis"] == "Net weight"
+    assert trial.json()["receipt_totals_updated"] is False
+    assert db_session.query(RailwayWagon).count() == 0
+    assert db_session.get(Operation, op_id).expected_bags == 1000
+    imported = upload(False)
+    assert imported.status_code == 200, imported.text
+    assert imported.json()["imported"] == 2 and imported.json()["receipt_totals_updated"] is True
+    detail = client.get(f"/api/v1/operations/{op_id}", headers=auth).json()
+    assert detail["expected_bags"] == 2558 and detail["planned_wagons"] == 2
+    assert Decimal(detail["expected_weight_mt"]) == Decimal("125.51810")
+    assert detail["rakes"][0]["total_wagons"] == 2
+    assert upload(True).json()["ready"] == 0
+    assert all(r["status"] == "duplicate" for r in upload(True).json()["rows"])
+    assert upload(False).status_code == 400
+    assert db_session.query(RailwayWagon).count() == 2
+    assert db_session.query(PhysicalMovement).count() == db_session.query(HandlingTransaction).count() == 0
+
+
+def test_existing_receipt_dispatch_import_blocks_conflicts_then_skips_matching_wagons(client, seeded_env, db_session):
+    auth = seeded_env["field_headers"]
+    created = client.post("/api/v1/operations", headers=auth, json=payload(seeded_env))
+    op_id = created.json()["id"]
+    prior = RailwayWagon(operation_id=op_id, commodity_id=seeded_env["commodity"]["id"], wagon_number="QA 00101",
+                         expected_bags=100, expected_weight_mt=Decimal("1"), balance_bags=100)
+    db_session.add(prior)
+    db_session.commit()
+    path = f"/api/v1/operations/{op_id}/wagons/import-excel"
+    def upload(preview):
+        return client.post(path, headers=auth, data={"preview": str(preview).lower()}, files={"file": ("centre.xlsx", fci_workbook())})
+    trial = upload(True)
+    assert trial.status_code == 200 and trial.json()["invalid"] == 1
+    assert "already exists with different" in trial.json()["rows"][0]["detail"]
+    assert upload(False).status_code == 400
+    assert prior.expected_bags == 100 and db_session.query(RailwayWagon).count() == 1
+    prior.expected_bags, prior.expected_weight_mt, prior.balance_bags = 1274, Decimal("62.76108"), 1274
+    db_session.commit()
+    trial = upload(True).json()
+    assert trial["ready"] == 1 and trial["invalid"] == 0
+    assert [r["status"] for r in trial["rows"]] == ["duplicate", "ready"]
+    assert upload(False).status_code == 200
+    assert db_session.get(Operation, op_id).expected_bags == 2558
+    assert db_session.query(RailwayWagon).count() == 2
+    db_session.get(Operation, op_id).is_locked = True
+    db_session.commit()
+    assert upload(True).status_code == 403
 
 
 @pytest.mark.parametrize("changes", [{"cache": False}, {"duplicate": True}])

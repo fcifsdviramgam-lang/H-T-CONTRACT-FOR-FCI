@@ -594,7 +594,7 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({ kind, user, mast
               <h4 className="text-sm font-bold text-slate-800">Railway Wagons ({wagons.length})</h4>
             </div>
             <WagonExcelImport key={selectedOp.id} operationId={selectedOp.id} locked={selectedOp.is_locked}
-              onImported={() => loadSelected(selectedOp.id)} />
+              onImported={async () => { await loadList(); await loadSelected(selectedOp.id); }} />
             <form onSubmit={handleAddWagon} className="flex flex-wrap gap-2">
               <input required value={wagonNo} onChange={(e) => setWagonNo(e.target.value)} placeholder="Wagon No (e.g. W001)" className="h-10 px-3 rounded-lg border border-slate-300 text-sm" />
               <input type="number" inputMode="numeric" min="0" value={wagonExpBags} onChange={(e) => setWagonExpBags(e.target.value)} placeholder="Expected Bags" className="h-10 px-3 rounded-lg border border-slate-300 text-sm w-36" />
