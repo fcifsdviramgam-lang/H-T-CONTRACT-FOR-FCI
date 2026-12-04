@@ -2,10 +2,10 @@ from datetime import date, datetime
 from decimal import Decimal
 
 
-def _create_op(client, headers, env, kind="RECEIPT", subtype="RAILWAY_RECEIPT", expected_bags=1000, rake="RAKE-01"):
+def _create_op(client, env, kind="RECEIPT", subtype="RAILWAY_RECEIPT", expected_bags=1000, rake="RAKE-01"):
     resp = client.post(
         "/api/v1/operations",
-        headers=headers,
+        headers=env["admin_headers"],
         json={
             "operation_kind": kind,
             "operation_subtype": subtype,
@@ -32,7 +32,7 @@ def test_case_1_direct_wagon_to_truck_receipt(client, seeded_env):
     Expected: Wagon unloaded 1000, Truck loaded 1000, Wagon balance 0, Physical receipt 1000.
     """
     fh = seeded_env["field_headers"]
-    op = _create_op(client, fh, seeded_env, "RECEIPT", "RAILWAY_RECEIPT", 1000)
+    op = _create_op(client, seeded_env, "RECEIPT", "RAILWAY_RECEIPT", 1000)
 
     w = client.post(
         "/api/v1/operations/wagons",
@@ -113,7 +113,7 @@ def test_case_2_multiple_gangs_one_wagon(client, seeded_env):
     Expected: Total handled 1000, balance 0, gang productivity 600 and 400.
     """
     fh = seeded_env["field_headers"]
-    op = _create_op(client, fh, seeded_env, "RECEIPT", "RAILWAY_RECEIPT", 1000)
+    op = _create_op(client, seeded_env, "RECEIPT", "RAILWAY_RECEIPT", 1000)
     w = client.post(
         "/api/v1/operations/wagons",
         headers=fh,
@@ -160,7 +160,7 @@ def test_case_3_multiple_handling_activities_physical_vs_handling(client, seeded
     Expected: Physical quantity = 500 bags (NOT 2,000), Total recorded activity volume = 2,000 bag-handlings.
     """
     fh = seeded_env["field_headers"]
-    op = _create_op(client, fh, seeded_env, "RECEIPT", "RAILWAY_RECEIPT", 500)
+    op = _create_op(client, seeded_env, "RECEIPT", "RAILWAY_RECEIPT", 500)
 
     stages = [
         ("PILLING", True),             # Only the physical receipt boundary records physical stock!
@@ -198,7 +198,7 @@ def test_case_4_railway_issue_multiple_trucks_one_wagon(client, seeded_env):
     Expected: Wagon loaded 1000, Physical issue 1000, individual truck trips & gang allocations maintained.
     """
     fh = seeded_env["field_headers"]
-    op = _create_op(client, fh, seeded_env, "ISSUE", "RAILWAY_DISPATCH", 1000, rake="RAKE-ISS-01")
+    op = _create_op(client, seeded_env, "ISSUE", "RAILWAY_DISPATCH", 1000, rake="RAKE-ISS-01")
     w = client.post(
         "/api/v1/operations/wagons",
         headers=fh,
@@ -276,7 +276,7 @@ def test_case_5_and_6_duplicate_workslip_and_bill_calculation(client, seeded_env
     """
     ah = seeded_env["admin_headers"]
     fh = seeded_env["field_headers"]
-    op = _create_op(client, fh, seeded_env, "RECEIPT", "RAILWAY_RECEIPT", 2000)
+    op = _create_op(client, seeded_env, "RECEIPT", "RAILWAY_RECEIPT", 2000)
 
     txn = client.post(
         "/api/v1/operations/transactions",
@@ -378,7 +378,7 @@ def test_case_7_correction_of_approved_entry(client, seeded_env):
     """
     ah = seeded_env["admin_headers"]
     fh = seeded_env["field_headers"]
-    op = _create_op(client, fh, seeded_env, "RECEIPT", "RAILWAY_RECEIPT", 500)
+    op = _create_op(client, seeded_env, "RECEIPT", "RAILWAY_RECEIPT", 500)
 
     txn = client.post(
         "/api/v1/operations/transactions",
@@ -430,7 +430,7 @@ def test_case_8_concurrent_field_users_optimistic_locking(client, seeded_env):
     Expected: First succeeds (version 1 -> 2), second with stale version 1 gets 409 Conflict (no lost update).
     """
     fh = seeded_env["field_headers"]
-    op = _create_op(client, fh, seeded_env, "RECEIPT", "RAILWAY_RECEIPT", 1000)
+    op = _create_op(client, seeded_env, "RECEIPT", "RAILWAY_RECEIPT", 1000)
     w = client.post(
         "/api/v1/operations/wagons",
         headers=fh,

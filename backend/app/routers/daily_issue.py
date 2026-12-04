@@ -9,7 +9,7 @@ from app.database import get_db
 from app.models import Contract, GangAssignment, HandlingActivityType, HandlingTransaction, LabourGang, Operation, Truck, User
 from app.routers.operations import _create_operation_record, _serialize_op, create_handling_transaction
 from app.schemas import HandlingTransactionCreate, OperationCreate
-from app.security import enforce_depot_access, get_allowed_depot_ids, get_client_ip, get_current_user
+from app.security import enforce_depot_access, enforce_operation_access, get_allowed_depot_ids, get_client_ip, get_current_user, require_admin
 from app.services.audit import write_audit_log
 
 router = APIRouter(prefix="/api/v1/operations", tags=["Daily Issue"])
@@ -30,10 +30,15 @@ class DailyIssueCreate(BaseModel):
 
 @router.post("/daily-issue", status_code=201)
 def create_daily_issue(payload: DailyIssueCreate, request: Request, response: Response,
-                       current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+                       current_user: User = Depends(require_admin), db: Session = Depends(get_db)):
     _issue_access(current_user, payload.depot_id)
     key = f"daily-issue:{payload.operation_date}:{payload.depot_id}:{payload.contract_id}:{payload.commodity_id}"
     existing = db.query(Operation).filter_by(idempotency_key=key).first()
+    if existing and (not existing.created_by or not existing.created_by.role or existing.created_by.role.code != "ADMIN"):
+        # Keep a legacy field-created movement intact while allowing an administrator
+        # to create an operation that users are now permitted to work on.
+        key += ":admin"
+        existing = db.query(Operation).filter_by(idempotency_key=key).first()
     if existing:
         response.status_code = 200
         return {**_serialize_op(existing), "reused": True}
@@ -86,6 +91,7 @@ def record_issue_load(operation_id: int, payload: IssueLoadCreate, request: Requ
     op = db.query(Operation).filter_by(id=operation_id).with_for_update().first()
     if not op:
         raise HTTPException(404, "Operation not found.")
+    enforce_operation_access(current_user, op)
     _issue_access(current_user, op.depot_id)
     if op.operation_kind != "ISSUE":
         raise HTTPException(400, "Loading entries require an Issue operation.")

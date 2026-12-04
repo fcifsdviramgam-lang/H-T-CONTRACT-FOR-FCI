@@ -94,7 +94,7 @@ export function DailyIssuePage({ user, masters, onRefreshMasters }: {
 
   async function createDay(event: FormEvent) {
     event.preventDefault();
-    if (mutationPending.current) return;
+    if (user.role !== "ADMIN" || mutationPending.current) return;
     setError(""); setNotice("");
     if (!contract || !depotId || !commodityId || contractProblem) {
       setError(contractProblem || "Select a contract, depot and commodity for this date."); return;
@@ -148,7 +148,7 @@ export function DailyIssuePage({ user, masters, onRefreshMasters }: {
   return <div className="space-y-5">
     <section className="rounded-xl border border-fci-600/20 bg-fci-50 p-4 flex flex-wrap items-center justify-between gap-3">
       <div><h1 className="text-xl font-bold text-fci-900">Daily Issue Operation</h1>
-        <p className="text-sm text-fci-900 mt-1">Open the day’s issue, then record each gang, truck and actual bags loaded.</p></div>
+        <p className="text-sm text-fci-900 mt-1">{user.role === "ADMIN" ? "Create the day’s issue for users to record each gang, truck and actual bags loaded." : "Select an issue created by your administrator, then record each gang, truck and actual bags loaded."}</p></div>
       <label className="text-xs font-semibold text-slate-700">Issue date (IST)
         <input aria-label="Issue date (IST)" type="date" required value={day} disabled={busy} className={field} onChange={(e) => { if (e.target.value) setDay(e.target.value); }} />
       </label>
@@ -156,7 +156,7 @@ export function DailyIssuePage({ user, masters, onRefreshMasters }: {
     {error && <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">{error}</p>}
     {notice && <p role="status" className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-800">{notice}</p>}
 
-    <form aria-label="Open daily issue" className={card} onSubmit={createDay}>
+    {user.role === "ADMIN" && <form aria-label="Open daily issue" className={card} onSubmit={createDay}>
       <h2 className="font-bold text-sm">1. Open daily issue</h2>
       <fieldset disabled={busy} className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4 disabled:opacity-60">
         <label className="text-xs font-medium">Contract<select aria-label="Daily issue contract" className={field} required value={contract ? contractId : ""} onChange={(e) => {
@@ -174,14 +174,14 @@ export function DailyIssuePage({ user, masters, onRefreshMasters }: {
       {contract && <p className="text-xs text-slate-600">Contractor: {masters.contractors.find((c) => c.id === contract.contractor_id)?.name}</p>}
       {contractProblem && <p role="status" className="text-sm text-amber-800">{contractProblem}</p>}
       <p className="text-xs text-slate-600">The same date, depot, contract and commodity reopen the existing daily operation.</p>
-    </form>
+    </form>}
 
     <section className={card} aria-label="Issues for selected date">
       <div className="flex flex-wrap justify-between gap-2"><h2 className="text-sm font-bold">Issues for {day}</h2>
         <button type="button" disabled={busy || dayLoading} className="text-sm text-fci-700 underline" onClick={() => {
           setError(""); void Promise.all([loadDay(), loadResources(), onRefreshMasters(), ...(selected ? [openIssue(selected, false)] : [])]).catch((e) => setError(e.message));
         }}>Refresh day</button></div>
-      {dayLoading ? <p className="text-sm text-slate-500">Loading daily issues…</p> : !issues.length ? <p className="text-sm text-slate-500">No issues recorded for this date. Open a daily issue above.</p> :
+      {dayLoading ? <p className="text-sm text-slate-500">Loading daily issues…</p> : !issues.length ? <p className="text-sm text-slate-500">{user.role === "ADMIN" ? "No issues recorded for this date. Open a daily issue above." : "No administrator-created issues are available for this date and your assigned depots. Contact your administrator."}</p> :
         <div className="grid gap-2 md:grid-cols-2 lg:grid-cols-3">{issues.map((issue) => <button type="button" key={issue.id} disabled={busy}
           onClick={() => { setError(""); void openIssue(issue).catch((e) => setError(e.message)); }}
           className={`rounded-xl border p-3 text-left text-sm ${selected?.id === issue.id ? "border-fci-600 bg-fci-50" : "border-slate-200"}`}>

@@ -28,7 +28,7 @@ def seed_workslip(client, env):
         "depot_id": env["depot"]["id"], "contractor_id": env["contractor"]["id"],
         "contract_id": env["contract"]["id"],
     }
-    result = client.post("/api/v1/operations", headers=fh, json={
+    result = client.post("/api/v1/operations", headers=env["admin_headers"], json={
         **context, "operation_kind": "RECEIPT", "operation_subtype": "RAILWAY_RECEIPT",
         "operation_date": today, "commodity_id": env["commodity"]["id"], "expected_bags": 600,
     })

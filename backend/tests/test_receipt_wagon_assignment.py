@@ -10,7 +10,7 @@ def test_receipt_assigns_wagon_work_and_requires_truck_only_for_direct_loading(c
     commodity = seeded_env["commodity"]["id"]
 
     def operation(kind):
-        result = client.post("/api/v1/operations", headers=auth, json={
+        result = client.post("/api/v1/operations", headers=seeded_env["admin_headers"], json={
             "operation_kind": kind,
             "operation_subtype": "RAILWAY_RECEIPT" if kind == "RECEIPT" else "RAILWAY_DISPATCH",
             "operation_date": date.today().isoformat(), "depot_id": depot, "contractor_id": contractor,

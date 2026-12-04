@@ -38,7 +38,7 @@ beforeEach(() => {
 afterEach(cleanup);
 
 function receiptPage() {
-  render(<OperationsPage kind="RECEIPT" user={user} masters={masters} lang="en" onOfflineQueued={vi.fn()} onRefreshMasters={vi.fn().mockResolvedValue(undefined)} />);
+  render(<OperationsPage kind="RECEIPT" user={{ ...user, role: "ADMIN" }} masters={masters} lang="en" onOfflineQueued={vi.fn()} onRefreshMasters={vi.fn().mockResolvedValue(undefined)} />);
   fireEvent.change(screen.getByLabelText("Contract"), { target: { value: "4" } });
   fireEvent.change(screen.getByLabelText("Commodity"), { target: { value: "3" } });
 }
@@ -50,6 +50,16 @@ async function upload() {
 }
 
 describe("receipt dispatch sheet", () => {
+  it("lets field users open administrator operations without a movement creation form", async () => {
+    const normal = api.getMockImplementation()!;
+    api.mockImplementation(async (path, options) => path.startsWith("/api/v1/operations?operation_kind=RECEIPT") ? [operation] : normal(path, options));
+    render(<OperationsPage kind="RECEIPT" user={user} masters={masters} lang="en" onOfflineQueued={vi.fn()} onRefreshMasters={vi.fn().mockResolvedValue(undefined)} />);
+    fireEvent.click(await screen.findByRole("button", { name: /RCP-10/ }));
+    await screen.findByText(/Railway Wagons/);
+    expect(screen.queryByRole("form", { name: "Create Receipt Operation" })).toBeNull();
+    expect(screen.queryByLabelText("Dispatch sheet")).toBeNull();
+    expect(api.mock.calls.some(([path, options]) => options?.method === "POST" && ["/api/v1/operations", "/api/v1/operations/receipt-with-dispatch-sheet"].includes(path))).toBe(false);
+  });
   it("uploads an FCI dispatch workbook through an existing receipt's wagon importer", async () => {
     const onImported = vi.fn().mockResolvedValue(undefined);
     api.mockImplementation(async (_path, options) => {

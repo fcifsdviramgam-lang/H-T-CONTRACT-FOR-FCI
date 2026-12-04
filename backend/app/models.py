@@ -294,6 +294,7 @@ class Operation(Base):
     contractor = relationship("Contractor")
     contract = relationship("Contract")
     commodity = relationship("Commodity")
+    created_by = relationship("User", foreign_keys=[created_by_id])
     rakes = relationship("RailwayRake", back_populates="operation", cascade="all, delete-orphan")
     wagons = relationship("RailwayWagon", back_populates="operation", cascade="all, delete-orphan")
 

@@ -4,6 +4,11 @@ import { Download, Printer } from "lucide-react";
 import { apiFetch, downloadFile } from "../services/api";
 import { AuthUser, MasterBundle } from "../types";
 
+const WORK_MODULES = [
+  ["dashboard", "Dashboard"], ["receipt", "Receipt Operation"], ["issue", "Issue Operation"],
+  ["labour", "Labour Management"], ["truck", "Truck Management"],
+] as const;
+
 export const UserManagementPage: React.FC<{ masters: MasterBundle }> = ({ masters }) => {
   const [users, setUsers] = useState<AuthUser[]>([]);
   const [username, setUsername] = useState("");
@@ -11,15 +16,17 @@ export const UserManagementPage: React.FC<{ masters: MasterBundle }> = ({ master
   const [tempPass, setTempPass] = useState("");
   const [roleCode, setRoleCode] = useState("FIELD_USER");
   const [depotId, setDepotId] = useState("");
+  const [newModules, setNewModules] = useState<string[]>(WORK_MODULES.map(([code]) => code));
   const [msg, setMsg] = useState("");
   const [err, setErr] = useState("");
   const [editing, setEditing] = useState<AuthUser | null>(null);
   const [selectedDepots, setSelectedDepots] = useState<number[]>([]);
+  const [selectedModules, setSelectedModules] = useState<string[]>([]);
   const [savingDepots, setSavingDepots] = useState(false);
 
   const load = async () => setUsers(await apiFetch<AuthUser[]>("/api/v1/users"));
   useEffect(() => {
-    load();
+    void load().catch((e) => setErr(e.message || "Could not load user accounts."));
   }, []);
 
   const createUser = async (e: React.FormEvent) => {
@@ -33,6 +40,7 @@ export const UserManagementPage: React.FC<{ masters: MasterBundle }> = ({ master
           full_name: fullName,
           temporary_password: tempPass,
           role_code: roleCode,
+          module_permissions: roleCode === "FIELD_USER" ? newModules : WORK_MODULES.map(([code]) => code),
           locations: depotId ? [{ depot_id: Number(depotId) }] : [],
         }),
       });
@@ -40,7 +48,7 @@ export const UserManagementPage: React.FC<{ masters: MasterBundle }> = ({ master
       setFullName("");
       setTempPass("");
       setMsg("User account created.");
-      load();
+      await load();
     } catch (e: any) {
       setErr(e.message);
     }
@@ -55,6 +63,7 @@ export const UserManagementPage: React.FC<{ masters: MasterBundle }> = ({ master
   const editDepots = (u: AuthUser) => {
     setEditing(u);
     setSelectedDepots(assignedDepots(u));
+    setSelectedModules(u.module_permissions || []);
     setErr("");
     setMsg("");
   };
@@ -75,12 +84,12 @@ export const UserManagementPage: React.FC<{ masters: MasterBundle }> = ({ master
       ...selectedDepots.filter((id) => !priorDepots.includes(id)).map((depot_id) => ({ depot_id })),
     ];
     try {
-      await apiFetch(`/api/v1/users/${editing.id}`, { method: "PATCH", body: JSON.stringify({ locations }) });
-      setMsg(`Depot access updated for ${editing.username}.`);
+      await apiFetch(`/api/v1/users/${editing.id}`, { method: "PATCH", body: JSON.stringify({ locations, module_permissions: selectedModules }) });
+      setMsg(`Work access updated for ${editing.username}. Ask the user to select Refresh access or sign in again.`);
       setEditing(null);
       await load();
     } catch (err) {
-      setErr(err instanceof Error ? err.message : "Could not update depot access.");
+      setErr(err instanceof Error ? err.message : "Could not update work access.");
     } finally {
       setSavingDepots(false);
     }
@@ -123,22 +132,37 @@ export const UserManagementPage: React.FC<{ masters: MasterBundle }> = ({ master
           <option value="">Assigned Depot</option>
           {masters.depots.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
         </select>
+        {roleCode === "FIELD_USER" && <fieldset className="sm:col-span-3 lg:col-span-6 flex flex-wrap gap-3 text-sm">
+          <legend className="font-semibold mb-2">User work functions</legend>
+          {WORK_MODULES.map(([code, label]) => <label key={code} className="flex items-center gap-1.5">
+            <input type="checkbox" checked={newModules.includes(code)} onChange={(e) => setNewModules(e.target.checked ? [...newModules, code] : newModules.filter((item) => item !== code))} />{label}
+          </label>)}
+          <p className="w-full text-xs text-slate-600">Users record work only within administrator-created movements in their assigned depots. Movement creation is administrator-only.</p>
+        </fieldset>}
         <button type="submit" className="h-10 rounded-lg bg-fci-700 text-white text-sm font-medium">Create User</button>
       </form>
 
-      {editing && <form aria-label="Edit assigned depots" onSubmit={saveDepots}
+      {editing && <form aria-label="Edit user work access" onSubmit={saveDepots}
         className="bg-white rounded-xl border border-slate-200 p-4 space-y-3">
-        <h3 className="text-sm font-semibold">Edit assigned depots for {editing.username}</h3>
+        <h3 className="text-sm font-semibold">Edit work access for {editing.username}</h3>
         <p className="text-sm text-slate-600">Field users with no assigned depot cannot see or change depot operations.</p>
         <fieldset className="flex flex-wrap gap-3 text-sm" disabled={savingDepots}>
+          <legend className="font-semibold mb-2">Assigned depots</legend>
           {masters.depots.map((depot) => <label key={depot.id} className="flex items-center gap-1.5">
             <input type="checkbox" checked={selectedDepots.includes(depot.id)} onChange={(event) =>
               setSelectedDepots(event.target.checked ? [...selectedDepots, depot.id] : selectedDepots.filter((id) => id !== depot.id))} />
             {depot.name}
           </label>)}
         </fieldset>
+        <fieldset className="flex flex-wrap gap-3 text-sm" disabled={savingDepots}>
+          <legend className="font-semibold mb-2">User work functions</legend>
+          {WORK_MODULES.map(([code, label]) => <label key={code} className="flex items-center gap-1.5">
+            <input type="checkbox" checked={selectedModules.includes(code)} onChange={(e) => setSelectedModules(e.target.checked ? [...selectedModules, code] : selectedModules.filter((item) => item !== code))} />{label}
+          </label>)}
+        </fieldset>
+        <p className="text-xs text-slate-600">Enabling Receipt or Issue lets this user work on administrator-created movements. It does not allow movement creation.</p>
         <div className="flex gap-2">
-          <button type="submit" disabled={savingDepots} className="touch-btn bg-fci-700 text-white text-sm">Save depot access</button>
+          <button type="submit" disabled={savingDepots} className="touch-btn bg-fci-700 text-white text-sm">Save work access</button>
           <button type="button" disabled={savingDepots} className="touch-btn border text-sm" onClick={() => setEditing(null)}>Cancel</button>
         </div>
       </form>}
@@ -150,6 +174,7 @@ export const UserManagementPage: React.FC<{ masters: MasterBundle }> = ({ master
               <th className="p-2 border">Name</th>
               <th className="p-2 border">Role</th>
               <th className="p-2 border">Depots</th>
+              <th className="p-2 border">Work functions</th>
               <th className="p-2 border">Status</th>
               <th className="p-2 border">Actions</th>
             </tr>
@@ -162,11 +187,12 @@ export const UserManagementPage: React.FC<{ masters: MasterBundle }> = ({ master
                 <td className="p-2 border">{u.role}</td>
                 <td className="p-2 border">{u.role === "ADMIN" ? "All" : assignedDepots(u).map((id) =>
                   masters.depots.find((depot) => depot.id === id)?.name ?? `Depot #${id}`).join(", ") || "Unassigned"}</td>
+                <td className="p-2 border">{u.role === "ADMIN" ? "All" : WORK_MODULES.filter(([code]) => u.module_permissions?.includes(code)).map(([, label]) => label).join(", ") || "No work functions enabled"}</td>
                 <td className="p-2 border">{u.status}</td>
                 <td className="p-2 border">
                   <div className="flex flex-wrap gap-1.5">
                   {u.role !== "ADMIN" && <button type="button" onClick={() => editDepots(u)}
-                    className="px-2.5 py-1 rounded bg-fci-700 text-white">Edit depot access</button>}
+                    className="px-2.5 py-1 rounded bg-fci-700 text-white">Edit work access</button>}
                   <button onClick={() => toggleStatus(u)} className="px-2.5 py-1 rounded bg-slate-800 text-white">
                     {u.status === "ACTIVE" ? "Suspend" : "Activate"}
                   </button>

@@ -120,10 +120,10 @@ def test_operation_details_and_contract_validation(client, seeded_env):
         "placement_datetime": f"{date.today().isoformat()}T10:45:00+05:30",
     }
     url = "/api/v1/operations"
-    assert client.post(url, headers=fh, json={**main, "contract_id": 99999}).status_code == 400
-    assert client.post(url, headers=fh, json={**main, "operation_subtype": "RAILWAY_DISPATCH"}).status_code == 400
-    assert client.post(url, headers=fh, json={**main, "rake_number": ""}).status_code == 400
-    out = client.post(url, headers=fh, json=main)
+    assert client.post(url, headers=env["admin_headers"], json={**main, "contract_id": 99999}).status_code == 400
+    assert client.post(url, headers=env["admin_headers"], json={**main, "operation_subtype": "RAILWAY_DISPATCH"}).status_code == 400
+    assert client.post(url, headers=env["admin_headers"], json={**main, "rake_number": ""}).status_code == 400
+    out = client.post(url, headers=env["admin_headers"], json=main)
     assert out.status_code == 201, out.text
     saved = client.get(f"{url}/{out.json()['id']}", headers=fh).json()
     assert (saved["consignee"], saved["railway_receipt_number"], saved["rakes"][0]["placement_datetime"]) == (
@@ -133,7 +133,7 @@ def test_operation_details_and_contract_validation(client, seeded_env):
         "consignor", "consignee", "railway_receipt_number", "rake_number", "railway_station", "placement_datetime")}
     issue.update(operation_kind="ISSUE", operation_subtype="ROAD_DISPATCH", destination="Fixture destination",
                  movement_order_number="MO-FIXTURE", release_order_number="RO-FIXTURE", planned_trucks=3)
-    out = client.post(url, headers=fh, json=issue)
+    out = client.post(url, headers=env["admin_headers"], json=issue)
     assert out.status_code == 201, out.text
     assert out.json()["planned_trucks"] == 3 and out.json()["release_order_number"] == "RO-FIXTURE"
 

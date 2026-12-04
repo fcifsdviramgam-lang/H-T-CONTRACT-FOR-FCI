@@ -4,13 +4,13 @@
 - Open the application on your mobile browser (Chrome/Safari) and tap **Add to Home Screen** to install it as a PWA.
 - Switch between **English** and **हिन्दी (Hindi)** anytime using the language button in the top bar.
 - Bottom navigation provides one-tap access to **Dashboard**, **Receipt**, **Issue**, **Labour**, and **Truck**.
+- If a work tab is missing, ask your administrator to enable the function and assign your depot using **User Management → Edit work access**. Select **Refresh access** in the header to load the updated permissions and movement lists.
 
 ## 2. Railway & Road Receipt Operations
-1. Open **Receipt Operation** and create a new operation (select Depot, Contractor, Contract, Commodity, Receipt Type, Rake Number, Expected Bags).
-2. For a **Railway Receipt**, use **Upload dispatch sheet** before creating the receipt. Upload the dispatch-centre workbook directly: the app detects its consolidated wagon statement among cover letters and ICCS reports, takes **original plus made-up bags**, and converts the **TOTAL net weight** from quintals to MT. Preview shows the source sheet and both bag counts. Recalculate and save the workbook in Excel first: saved formula results are read without running formulas; missing results or totals that do not match the wagons block creation. Per-wagon expected weights retain five MT decimal places.
-   - You can also download the simple template or use a first sheet with **Wagon Number**, **Bags**, and **Weight MT** (or **Weight KG**); **Wagon Type** and **Remarks** are optional. Paste formula results as values in simple sheets. Preview up to 500 wagon rows, correct any errors or duplicate wagons, then select **Create Receipt with Dispatch Sheet**. The receipt, its wagons, and their bags and weights save together. Receipt totals come from the sheet; no actual stock is posted. Keep wagon numbers with leading zeros as Excel text.
+1. Open **Receipt Operation** and select an existing operation created by your administrator. Only operations in your assigned depots are available. Field users cannot create Receipt or Issue movements; contact your administrator if no operation is available.
+2. For a **Railway Receipt**, work with the wagons uploaded by your administrator, or import wagons into the selected receipt as described below.
    - Under **Assign gang to receipt wagon**, choose an imported wagon; its bags and weight appear in the selector. Planned bags fill from that wagon and can be reduced for partial assignments. Select the gang and work; choose a truck for direct wagon-to-truck loading.
-   - For an existing receipt, use **Import dispatch sheet / wagons from Excel** to upload the same original FCI dispatch workbook or a simple wagon template. Preview identifies the consolidated wagon sheet, original/made-up bags and net weights. Importing an FCI statement refreshes the receipt's planned totals from all its wagons. Matching existing wagons are skipped; conflicting bag or weight quantities must be checked before import. You can also add wagons individually.
+   - For the selected receipt, use **Import dispatch sheet / wagons from Excel** to upload the original FCI dispatch workbook or a simple wagon template. The app detects the consolidated wagon statement among cover letters and ICCS reports, includes original plus made-up bags and converts TOTAL net weight from quintals to MT with five decimal places. Preview identifies the source sheet and totals. Recalculate and save formulas in Excel before upload. The simple template accepts Wagon Number, Bags, Weight MT (or Weight KG), and optional Wagon Type and Remarks; paste formulas as values and keep leading-zero wagon numbers as text. Up to 500 wagon rows are accepted. Importing an FCI statement refreshes planned receipt totals without posting actual stock. Matching existing wagons are skipped; invalid rows or conflicting quantities block import. You can also add wagons individually within the selected receipt.
 3. Record handling activities in **Universal Handling Activity Entry**:
    - Tap **Repeat Last Selection** to carry forward the previous wagon, truck, gang, and activity without retyping.
    - Enter bags using the mobile numeric keypad.
@@ -18,10 +18,10 @@
 4. Tap **Submit to Admin** once unloading and reconciliation are complete.
 
 ## 3. Railway & Road Issue Operations
-1. Open **Issue Operation**, choose **Issue date (IST)**, and select the contract, depot and commodity. Select **Create / Open Daily Issue**. Opening the same date, depot, contract and commodity reuses that day's operation.
+1. Open **Issue Operation**, choose **Issue date (IST)**, and select the daily operation created by your administrator. If no issue appears for your assigned depots and date, ask your administrator to create one.
 2. Select **Gang**, **Truck**, and **Bags loaded**, then select **Save Loaded Bags**. This records actual completed loading, the gang/truck work record and one physical issue. The entered bags remain pending administrator verification. Add another entry for each completed loading; retries do not duplicate the saved entry.
 3. Review the day's loading table and totals, then select **Submit Day for Verification**. An administrator can approve the day or return it for correction. Approved days are locked against further loading.
-4. Issue has no sheet uploads or wagon-entry steps. Historical operations remain listed under their recorded date. Receipt retains dispatch-sheet upload.
+4. Issue has no sheet uploads or wagon-entry steps. Historical administrator-created operations remain listed under their recorded date. Older field-created movements remain available to administrators only. Receipt retains dispatch-sheet upload within a selected operation.
 
 ## 4. Labour & Truck Management
 - **Labour Management**: Register labourers and gangs, mark **Bulk Gang Present** attendance in one tap, and track gang productivity.

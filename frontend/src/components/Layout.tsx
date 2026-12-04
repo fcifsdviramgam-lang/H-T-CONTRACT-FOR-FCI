@@ -29,6 +29,8 @@ interface LayoutProps {
   onLogout: () => void;
   offlineCount: number;
   onSyncOffline: () => void;
+  onRefreshAccess: () => void;
+  refreshingAccess: boolean;
   children: React.ReactNode;
 }
 
@@ -58,6 +60,8 @@ export const Layout: React.FC<LayoutProps> = ({
   onLogout,
   offlineCount,
   onSyncOffline,
+  onRefreshAccess,
+  refreshingAccess,
   children,
 }) => {
   const tabs = user.role === "ADMIN" ? ADMIN_TABS : FIELD_TABS.filter((tb) => tb.id === "dashboard" || user.module_permissions.includes(tb.id));
@@ -114,6 +118,10 @@ export const Layout: React.FC<LayoutProps> = ({
             </span>
           </div>
           <div className="flex items-center gap-2">
+            <button type="button" disabled={refreshingAccess} onClick={onRefreshAccess}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 text-xs font-semibold disabled:opacity-50">
+              <RefreshCw className="w-3.5 h-3.5" />{refreshingAccess ? "Refreshing…" : "Refresh access"}
+            </button>
             {offlineCount > 0 && (
               <button
                 onClick={onSyncOffline}
@@ -152,7 +160,12 @@ export const Layout: React.FC<LayoutProps> = ({
             </select>
           </div>
         )}
-        <main className="flex-1 p-3 md:p-6 max-w-7xl w-full mx-auto">{children}</main>
+        <main className="flex-1 p-3 md:p-6 max-w-7xl w-full mx-auto">
+          {user.role !== "ADMIN" && !tabs.some((tab) => tab.id !== "dashboard") && <p role="status" className="mb-4 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+            No work functions are enabled for your account. Ask your administrator to enable them in User Management, then select Refresh access.
+          </p>}
+          {children}
+        </main>
       </div>
 
       {/* Mobile Bottom Navigation */}

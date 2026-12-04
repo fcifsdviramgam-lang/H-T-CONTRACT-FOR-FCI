@@ -22,7 +22,7 @@ def make_sheet(*rows):
 
 def test_wagon_preview_is_read_only_and_import_is_safe(client, db_session, seeded_env):
     auth = seeded_env["field_headers"]
-    op = client.post("/api/v1/operations", headers=auth, json={
+    op = client.post("/api/v1/operations", headers=seeded_env["admin_headers"], json={
         "operation_kind": "RECEIPT", "operation_subtype": "RAILWAY_RECEIPT",
         "operation_date": date.today().isoformat(), "depot_id": seeded_env["depot"]["id"],
         "contractor_id": seeded_env["contractor"]["id"], "contract_id": seeded_env["contract"]["id"],

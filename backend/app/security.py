@@ -9,7 +9,7 @@ from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from sqlalchemy.orm import Session
 from app.config import get_settings
 from app.database import get_db
-from app.models import User
+from app.models import Operation, RailwayRake, RailwayWagon, TruckTrip, User
 
 bearer_scheme = HTTPBearer(auto_error=False)
 
@@ -148,3 +148,24 @@ def get_client_ip(request: Request) -> str:
     if forwarded:
         return forwarded.split(",")[0].strip()
     return request.client.host if request.client else "unknown"
+
+
+def enforce_operation_access(user: User, operation: Operation) -> None:
+    enforce_depot_access(user, operation.depot_id)
+    if get_allowed_depot_ids(user) is not None:
+        creator = operation.created_by
+        if not creator or not creator.role or creator.role.code != "ADMIN":
+            raise HTTPException(403, "Field users can work only on operations created by an administrator.")
+
+
+def enforce_operation_links(db: Session, operation: Operation, *, wagon_ids=(), rake_id=None, truck_trip_id=None) -> None:
+    """A permitted operation must not be used to change another movement's records."""
+    links = [(RailwayWagon, wagon_id, "wagon") for wagon_id in set(wagon_ids)]
+    if rake_id is not None:
+        links.append((RailwayRake, rake_id, "rake"))
+    if truck_trip_id is not None:
+        links.append((TruckTrip, truck_trip_id, "truck trip"))
+    for model, record_id, label in links:
+        record = db.get(model, record_id)
+        if not record or record.operation_id != operation.id:
+            raise HTTPException(400, f"Select a {label} belonging to this operation.")

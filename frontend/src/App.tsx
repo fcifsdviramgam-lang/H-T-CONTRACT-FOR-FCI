@@ -31,6 +31,9 @@ export default function App() {
   const [curPwd, setCurPwd] = useState("");
   const [newPwd, setNewPwd] = useState("");
   const [pwdErr, setPwdErr] = useState("");
+  const [accessError, setAccessError] = useState("");
+  const [refreshingAccess, setRefreshingAccess] = useState(false);
+  const [accessVersion, setAccessVersion] = useState(0);
 
   const mastersRequest = useRef(0);
   const loadMasters = useCallback(async () => {
@@ -75,6 +78,26 @@ export default function App() {
     setUser(null);
     setMasters(EMPTY_MASTERS);
     setActiveTab("dashboard");
+    setAccessError("");
+  };
+
+  const handleRefreshAccess = async () => {
+    if (refreshingAccess) return;
+    setRefreshingAccess(true);
+    setAccessError("");
+    const token = getToken();
+    try {
+      const freshUser = await apiFetch<AuthUser>("/api/v1/auth/me", { cache: "no-store" });
+      await loadMasters();
+      if (!token || getToken() !== token) return;
+      setUser(freshUser);
+      setAccessVersion((value) => value + 1);
+      setActiveTab((tab) => freshUser.role === "ADMIN" || tab === "dashboard" || freshUser.module_permissions.includes(tab) ? tab : "dashboard");
+    } catch (error) {
+      setAccessError(error instanceof Error ? error.message : "Could not refresh access. Try again.");
+    } finally {
+      setRefreshingAccess(false);
+    }
   };
 
   const handleForcedPasswordChange = async (e: React.FormEvent) => {
@@ -136,16 +159,19 @@ export default function App() {
       onLogout={handleLogout}
       offlineCount={offlineCount}
       onSyncOffline={handleSyncOffline}
+      onRefreshAccess={() => void handleRefreshAccess()}
+      refreshingAccess={refreshingAccess}
     >
+      {accessError && <p role="alert" className="mb-4 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">{accessError}</p>}
       {activeTab === "dashboard" && <DashboardPage user={user} masters={masters} lang={lang} />}
       {activeTab === "receipt" && (
-        <OperationsPage key="RECEIPT" onRefreshMasters={loadMasters} kind="RECEIPT" user={user} masters={masters} lang={lang} onOfflineQueued={() => setOfflineCount(getOfflineQueue().length)} />
+        <OperationsPage key={`RECEIPT-${accessVersion}`} onRefreshMasters={loadMasters} kind="RECEIPT" user={user} masters={masters} lang={lang} onOfflineQueued={() => setOfflineCount(getOfflineQueue().length)} />
       )}
       {activeTab === "issue" && (
-        <DailyIssuePage user={user} masters={masters} onRefreshMasters={loadMasters} />
+        <DailyIssuePage key={`ISSUE-${accessVersion}`} user={user} masters={masters} onRefreshMasters={loadMasters} />
       )}
-      {activeTab === "labour" && <LabourManagementPage masters={masters} />}
-      {activeTab === "truck" && <TruckManagementPage masters={masters} canImport={user.role === "ADMIN"} />}
+      {activeTab === "labour" && <LabourManagementPage key={`LABOUR-${accessVersion}`} masters={masters} />}
+      {activeTab === "truck" && <TruckManagementPage key={`TRUCK-${accessVersion}`} masters={masters} canImport={user.role === "ADMIN"} />}
       {activeTab === "workslip" && user.role === "ADMIN" && <WorkslipManagementPage masters={masters} />}
       {activeTab === "bill" && user.role === "ADMIN" && <BillManagementPage masters={masters} />}
       {activeTab === "contract" && user.role === "ADMIN" && <ContractRatePage masters={masters} onRefreshMasters={loadMasters} />}

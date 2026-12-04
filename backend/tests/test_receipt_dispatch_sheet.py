@@ -56,7 +56,7 @@ def test_preview_create_receipt_then_assign_imported_wagon_to_gang_and_truck(cli
     assert db_session.query(Operation).count() == db_session.query(RailwayWagon).count() == 0
 
     details = payload(seeded_env, expected_bags=999, expected_weight_mt="999", planned_wagons=999)
-    saved = post_receipt(client, auth, details, content)
+    saved = post_receipt(client, seeded_env["admin_headers"], details, content)
     assert saved.status_code == 201, saved.text
     op = saved.json()
     assert op["expected_bags"] == 250 and op["planned_wagons"] == 2
@@ -66,7 +66,7 @@ def test_preview_create_receipt_then_assign_imported_wagon_to_gang_and_truck(cli
     assert [w["wagon_number"] for w in wagons] == ["00123456789", "W-02"]
     assert all(w["rake_id"] == op["rakes"][0]["id"] and w["actual_bags"] == 0 for w in wagons)
     assert Decimal(wagons[0]["expected_weight_mt"]) == Decimal("6.6667")
-    retried = post_receipt(client, auth, details, content)
+    retried = post_receipt(client, seeded_env["admin_headers"], details, content)
     assert retried.status_code == 201 and retried.json()["id"] == op["id"]
     assert db_session.query(Operation).count() == 1 and db_session.query(RailwayWagon).count() == 2
     assert db_session.query(AuditLog).filter_by(action="WAGON_DISPATCH_IMPORTED").count() == 2
@@ -96,7 +96,7 @@ def test_preview_create_receipt_then_assign_imported_wagon_to_gang_and_truck(cli
 ])
 def test_invalid_dispatch_cannot_leave_partial_receipt(rows, client, seeded_env, db_session):
     content = sheet(rows)
-    assert post_receipt(client, seeded_env["field_headers"], payload(seeded_env), content).status_code == 400
+    assert post_receipt(client, seeded_env["admin_headers"], payload(seeded_env), content).status_code == 400
     assert db_session.query(Operation).count() == db_session.query(RailwayWagon).count() == db_session.query(RailwayRake).count() == 0
 
 
@@ -107,8 +107,8 @@ def test_dispatch_permissions_and_transaction_rollback(client, seeded_env, db_se
     details = payload(seeded_env)
     assert post_receipt(client, {}, details, content).status_code == 401
     assert post_receipt(client, auth, {**details, "depot_id": 99999}, content).status_code == 403
-    assert post_receipt(client, auth, {**details, "operation_kind": "ISSUE"}, content).status_code == 400
-    assert post_receipt(client, auth, {**details, "contract_id": 99999}, content).status_code == 400
+    assert post_receipt(client, seeded_env["admin_headers"], {**details, "operation_kind": "ISSUE"}, content).status_code == 400
+    assert post_receipt(client, seeded_env["admin_headers"], {**details, "contract_id": 99999}, content).status_code == 400
     assert db_session.query(Operation).count() == 0
 
     original = operations.write_audit_log
@@ -118,7 +118,7 @@ def test_dispatch_permissions_and_transaction_rollback(client, seeded_env, db_se
         return original(*args, **kwargs)
     monkeypatch.setattr(operations, "write_audit_log", fail_after_wagon_insert)
     with pytest.raises(RuntimeError, match="Simulated insert failure"):
-        post_receipt(client, auth, details, content)
+        post_receipt(client, seeded_env["admin_headers"], details, content)
     assert db_session.query(Operation).count() == db_session.query(RailwayWagon).count() == 0
     assert db_session.query(AuditLog).filter_by(action="OPERATION_CREATED").count() == 0
 
