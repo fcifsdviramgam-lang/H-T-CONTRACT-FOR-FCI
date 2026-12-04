@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { apiFetch, downloadFile } from "../services/api";
 import { MasterBundle } from "../types";
+import { LabourExcelImport } from "../components/LabourExcelImport";
 
 export const LabourManagementPage: React.FC<{ masters: MasterBundle }> = ({ masters }) => {
   const [gangs, setGangs] = useState<any[]>([]);
@@ -14,6 +15,7 @@ export const LabourManagementPage: React.FC<{ masters: MasterBundle }> = ({ mast
   const [labName, setLabName] = useState("");
   const [labGangId, setLabGangId] = useState("");
   const [msg, setMsg] = useState("");
+  const [loadError, setLoadError] = useState("");
 
   const load = async () => {
     const [g, l, p] = await Promise.all([
@@ -24,10 +26,11 @@ export const LabourManagementPage: React.FC<{ masters: MasterBundle }> = ({ mast
     setGangs(g);
     setLabourers(l);
     setProductivity(p);
+    setLoadError("");
   };
 
   useEffect(() => {
-    load();
+    void load().catch((err) => setLoadError(err instanceof Error ? err.message : "Could not load labour details."));
   }, []);
 
   const createGang = async (e: React.FormEvent) => {
@@ -65,6 +68,8 @@ export const LabourManagementPage: React.FC<{ masters: MasterBundle }> = ({ mast
   return (
     <div className="space-y-5">
       {msg && <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-sm text-emerald-800">{msg}</div>}
+      {loadError && <p role="alert" className="p-3 rounded-lg bg-red-50 border border-red-200 text-sm text-red-700">{loadError}</p>}
+      <LabourExcelImport masters={masters} gangs={gangs} onImported={load} />
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         <form onSubmit={createGang} className="bg-white rounded-xl border border-slate-200 p-4 space-y-3">
           <h3 className="text-sm font-bold text-slate-800">Create Labour Gang</h3>
@@ -97,6 +102,18 @@ export const LabourManagementPage: React.FC<{ masters: MasterBundle }> = ({ mast
           <button type="submit" className="touch-btn bg-slate-800 text-white text-sm">Register Labourer</button>
         </form>
       </div>
+
+      <section aria-label="Registered labour details" className="bg-white rounded-xl border border-slate-200 p-4">
+        <h3 className="text-sm font-bold text-slate-800 mb-3">Labour Register ({labourers.length})</h3>
+        <div className="max-h-96 overflow-auto"><table aria-label="Labour register" className="w-full text-xs text-left border-collapse">
+          <thead><tr className="bg-slate-100">{["Labour ID", "Full name", "Mobile", "Category", "Contractor", "Gang", "Joining date"].map((label) => <th className="p-2 border" key={label}>{label}</th>)}</tr></thead>
+          <tbody>{labourers.length ? labourers.map((labourer) => <tr key={labourer.id}>
+            <td className="p-2 border font-semibold">{labourer.labour_code}</td><td className="p-2 border">{labourer.full_name}</td><td className="p-2 border">{labourer.mobile_number || "—"}</td>
+            <td className="p-2 border">{labourer.category}</td><td className="p-2 border">{masters.contractors.find((c) => c.id === labourer.contractor_id)?.name || "—"}</td>
+            <td className="p-2 border">{gangs.find((g) => g.id === labourer.current_gang_id)?.gang_code || "Unassigned"}</td><td className="p-2 border">{labourer.joining_date || "—"}</td>
+          </tr>) : <tr><td colSpan={7} className="p-3 border text-slate-500">No registered labourers yet.</td></tr>}</tbody>
+        </table></div>
+      </section>
 
       <div className="bg-white rounded-xl border border-slate-200 p-4">
         <h3 className="text-sm font-bold text-slate-800 mb-3">Labour Gangs &amp; Bulk Attendance ({gangs.length} Gangs, {labourers.length} Labourers)</h3>

@@ -25,6 +25,7 @@
 
 ## 4. Labour & Truck Management
 - **Labour Management**: Register labourers and gangs, mark **Bulk Gang Present** attendance in one tap, and track gang productivity.
+- **Upload labour details**: Download the labour Excel template, select the contractor and an optional default gang, then upload a `.xlsx` workbook and choose **Preview Labour Sheet**. Labour ID and Full Name are required; Mobile Number, Category, Joining Date, Gang Code and Remarks are optional. Gang Code in a row overrides the default gang. Use the first sheet, up to 500 rows and 1 MB; common headings such as Labour ID, Name and Mobile are accepted. Store IDs and phone numbers as text, use YYYY-MM-DD or DD/MM/YYYY dates, and paste formulas as values. Correct invalid rows before importing. Existing Labour IDs are skipped without overwriting details. Imported labourers appear in the Labour Register and their gang memberships and counts refresh automatically.
 - **Truck Management**: Register trucks (duplicates prevented automatically), log multiple trips per truck per day (conflicting active trips are blocked), and check **Truck & Wagon Reconciliation**.
 
 ## 5. Offline Draft Entry & Sync
