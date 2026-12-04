@@ -7,6 +7,7 @@ import { getLastQuickSelection, saveLastQuickSelection } from "../services/offli
 import { AuthUser, Language, MasterBundle } from "../types";
 import { t } from "../i18n/translations";
 import { WagonExcelImport } from "../components/WagonExcelImport";
+import { DispatchSheetUpload, type DispatchSheet } from "../components/DispatchSheetUpload";
 
 const detailInput = "block w-full h-10 px-2 rounded-lg border border-slate-300 text-sm bg-white";
 const istTime = new Intl.DateTimeFormat("en-IN", {
@@ -81,6 +82,10 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({ kind, user, mast
   const [commodityId, setCommodityId] = useState("");
   const [rakeNumber, setRakeNumber] = useState("");
   const [expectedBags, setExpectedBags] = useState("1000");
+  const [dispatchSheet, setDispatchSheet] = useState<DispatchSheet | null>(null);
+  const [creating, setCreating] = useState(false);
+  const createPending = useRef(false);
+  const receiptRequestKey = useRef("");
 
   // Add Wagon form
   const [wagonNo, setWagonNo] = useState("");
@@ -138,6 +143,7 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({ kind, user, mast
 
   const handleCreateOp = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (createPending.current) return;
     setErr("");
     if (!selectedContract || contractProblem) {
       setErr(contractProblem || "Select a contract before creating the operation.");
@@ -151,10 +157,14 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({ kind, user, mast
       setErr("Enter the rake number before adding its station or placement time.");
       return;
     }
+    if (dispatchSheet && (!dispatchSheet.preview?.ready || dispatchSheet.preview.invalid)) {
+      setErr("Preview the dispatch sheet and correct all invalid rows before creating the receipt.");
+      return;
+    }
+    createPending.current = true;
+    setCreating(true);
     try {
-      const created = await apiFetch<any>("/api/v1/operations", {
-        method: "POST",
-        body: JSON.stringify({
+      const payload = {
           operation_kind: kind,
           operation_subtype: subtype,
           operation_date: operationDate,
@@ -163,7 +173,7 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({ kind, user, mast
           contract_id: Number(contractId),
           commodity_id: Number(commodityId),
           rake_number: rakeNumber.trim() || undefined,
-          expected_bags: Number(expectedBags || 0),
+          expected_bags: dispatchSheet?.preview?.total_bags ?? Number(expectedBags || 0),
           railway_siding_id: get("railway_siding_id") ? Number(get("railway_siding_id")) : undefined,
           variety: get("variety"),
           crop_year: get("crop_year"),
@@ -175,19 +185,35 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({ kind, user, mast
           release_order_number: get("release_order_number"),
           railway_station: get("railway_station"),
           placement_datetime: placement ? new Date(placement + "+05:30").toISOString() : undefined,
-          planned_wagons: Number(get("planned_wagons") || 0),
+          planned_wagons: dispatchSheet?.preview?.ready ?? Number(get("planned_wagons") || 0),
           planned_trucks: Number(get("planned_trucks") || 0),
-          expected_weight_mt: get("expected_weight_mt") || "0",
+          expected_weight_mt: dispatchSheet?.preview?.total_weight_mt ?? get("expected_weight_mt") ?? "0",
           remarks: get("remarks"),
-        }),
-      });
+      };
+      let created;
+      if (dispatchSheet) {
+        receiptRequestKey.current ||= crypto.randomUUID();
+        const body = new FormData();
+        body.set("payload", JSON.stringify({ ...payload, idempotency_key: receiptRequestKey.current }));
+        body.set("file", dispatchSheet.file);
+        created = await apiFetch<any>("/api/v1/operations/receipt-with-dispatch-sheet", { method: "POST", body });
+      } else {
+        created = await apiFetch<any>("/api/v1/operations", { method: "POST", body: JSON.stringify(payload) });
+      }
       form.reset();
       setRakeNumber("");
-      setMsg(`Created ${created.operation_number}`);
-      await loadList();
-      await loadSelected(created.id);
+      setDispatchSheet(null);
+      receiptRequestKey.current = "";
+      setMsg(`Created ${created.operation_number}${dispatchSheet ? ` with ${created.planned_wagons} wagons from the dispatch sheet. Select a wagon below to assign a gang or truck.` : ""}`);
+      try {
+        await loadList();
+        await loadSelected(created.id);
+      } catch { setErr("Receipt saved. Reopen it from the operations list to load wagons and assignments."); }
     } catch (e: any) {
       setErr(e.message);
+    } finally {
+      createPending.current = false;
+      setCreating(false);
     }
   };
 
@@ -397,12 +423,13 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({ kind, user, mast
       {err && <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-sm text-red-700">{err}</div>}
 
       {/* Create Operation Card */}
-      <form onSubmit={handleCreateOp} className="bg-white rounded-xl border border-slate-200 p-4 space-y-3">
+      <form aria-label={`Create ${kind === "RECEIPT" ? "Receipt" : "Issue"} Operation`} onSubmit={handleCreateOp} className="bg-white rounded-xl border border-slate-200 p-4 space-y-3">
         <h2 className="text-sm font-bold text-slate-800 flex items-center gap-2">
           <Plus className="w-4 h-4 text-fci-700" /> Create {kind === "RECEIPT" ? "Receipt" : "Issue"} Operation
         </h2>
+        <fieldset disabled={creating} className="space-y-3 disabled:opacity-60">
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-          <select value={subtype} onChange={(e) => setSubtype(e.target.value)} className="h-11 px-3 rounded-lg border border-slate-300 text-sm bg-white">
+          <select aria-label="Operation type" value={subtype} onChange={(e) => { setSubtype(e.target.value); setDispatchSheet(null); receiptRequestKey.current = ""; }} className="h-11 px-3 rounded-lg border border-slate-300 text-sm bg-white">
             {subtypes.map((s) => <option key={s} value={s}>{s.replace(/_/g, " ")}</option>)}
           </select>
           <label className="text-xs font-medium text-slate-700">Contract
@@ -434,13 +461,13 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({ kind, user, mast
             <input aria-label="Operation date (IST)" type="date" required value={operationDate}
               onChange={(e) => setOperationDate(e.target.value)} className={detailInput} />
           </label>
-          <select required value={commodityId} onChange={(e) => setCommodityId(e.target.value)} className="h-11 px-3 rounded-lg border border-slate-300 text-sm bg-white">
+          <select aria-label="Commodity" required value={commodityId} onChange={(e) => setCommodityId(e.target.value)} className="h-11 px-3 rounded-lg border border-slate-300 text-sm bg-white">
             <option value="">Select Commodity</option>
             {masters.commodities.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
           </select>
           <input value={rakeNumber} onChange={(e) => setRakeNumber(e.target.value)} placeholder="Rake No (optional)" className="h-11 px-3 rounded-lg border border-slate-300 text-sm" />
-          <input type="number" inputMode="numeric" min="0" value={expectedBags} onChange={(e) => setExpectedBags(e.target.value)} placeholder="Expected Bags" className="h-11 px-3 rounded-lg border border-slate-300 text-sm" />
-          <button type="submit" className="touch-btn bg-fci-700 hover:bg-fci-800 text-white text-sm">Create Operation</button>
+          <input aria-label="Expected bags" type="number" inputMode="numeric" min="0" readOnly={!!dispatchSheet} value={dispatchSheet?.preview?.total_bags ?? expectedBags} onChange={(e) => setExpectedBags(e.target.value)} placeholder="Expected Bags" className="h-11 px-3 rounded-lg border border-slate-300 text-sm" />
+          <button type="submit" disabled={creating || (!!dispatchSheet && (!dispatchSheet.preview?.ready || !!dispatchSheet.preview.invalid))} className="touch-btn bg-fci-700 hover:bg-fci-800 text-white text-sm disabled:opacity-50">{creating ? "Creating…" : dispatchSheet ? "Create Receipt with Dispatch Sheet" : "Create Operation"}</button>
           <div className="sm:col-span-2 lg:col-span-4 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
             <button type="button" disabled={mastersLoading} onClick={refreshContracts} className="min-h-10 font-semibold text-fci-700 underline disabled:opacity-60">
               {mastersLoading ? "Refreshing master data…" : "Refresh master data"}
@@ -454,6 +481,8 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({ kind, user, mast
               ) : !contractId && <p className="text-slate-600">Choose a contract to fill its contractor and depot.</p>}
           </div>
         </div>
+        {kind === "RECEIPT" && subtype === "RAILWAY_RECEIPT" && <DispatchSheetUpload value={dispatchSheet} disabled={creating}
+          onChange={(sheet) => { setDispatchSheet(sheet); receiptRequestKey.current = ""; }} />}
         <details className="border-t border-slate-200 pt-3">
           <summary className="cursor-pointer text-sm font-semibold">Additional operation and railway details</summary>
           <div key={`${kind}-${depotId}`} className="mt-3 grid gap-3 grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 text-xs font-medium">
@@ -470,7 +499,8 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({ kind, user, mast
             </label>
             <label>Commodity variety<input className={detailInput} name="variety" maxLength={80} /></label>
             <label>Crop year<input className={detailInput} name="crop_year" maxLength={20} placeholder="Example: 2026–27" /></label>
-            <label>Expected weight (MT)<input className={detailInput} name="expected_weight_mt" type="number" inputMode="decimal" min="0" max="9999999999.9999" step="0.0001" /></label>
+            <label>Expected weight (MT){dispatchSheet ? <output className="block p-2">{dispatchSheet.preview?.total_weight_mt ?? "Preview dispatch sheet"}</output>
+              : <input className={detailInput} name="expected_weight_mt" type="number" inputMode="decimal" min="0" max="9999999999.9999" step="0.0001" />}</label>
             {kind === "RECEIPT" ? <>
               <label>Consignor<input className={detailInput} name="consignor" maxLength={150} /></label>
               <label>Consignee<input className={detailInput} name="consignee" maxLength={150} /></label>
@@ -481,12 +511,14 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({ kind, user, mast
               <label>Destination<input className={detailInput} name="destination" maxLength={150} /></label>
               <label>Planned trucks<input className={detailInput} name="planned_trucks" type="number" inputMode="numeric" min="0" max="2147483647" step="1" /></label>
             </>}
-            <label>Planned wagons<input className={detailInput} name="planned_wagons" type="number" inputMode="numeric" min="0" max="2147483647" step="1" /></label>
+            <label>Planned wagons{dispatchSheet ? <output className="block p-2">{dispatchSheet.preview?.ready ?? "Preview dispatch sheet"}</output>
+              : <input className={detailInput} name="planned_wagons" type="number" inputMode="numeric" min="0" max="2147483647" step="1" />}</label>
             <label>Railway station (with rake)<input className={detailInput} name="railway_station" maxLength={150} /></label>
             <label>Wagon placement (IST, with rake)<input className={detailInput} name="placement_datetime" type="datetime-local" /></label>
             <label>Remarks<textarea className={detailInput} name="remarks" maxLength={2500} /></label>
           </div>
         </details>
+        </fieldset>
       </form>
 
       {/* Active Operations List */}
@@ -574,6 +606,7 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({ kind, user, mast
                   <tr className="bg-slate-100 text-left">
                     <th className="p-2 border">Wagon</th>
                     <th className="p-2 border">Expected</th>
+                    <th className="p-2 border">Expected weight (MT)</th>
                     <th className="p-2 border">Actual</th>
                     <th className="p-2 border">Balance</th>
                     <th className="p-2 border">Short/Excess</th>
@@ -585,6 +618,7 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({ kind, user, mast
                     <tr key={w.id} className="border-b">
                       <td className="p-2 border font-semibold">{w.wagon_number}</td>
                       <td className="p-2 border">{w.expected_bags}</td>
+                      <td className="p-2 border">{w.expected_weight_mt}</td>
                       <td className="p-2 border">{w.actual_bags}</td>
                       <td className="p-2 border">{w.balance_bags}</td>
                       <td className="p-2 border">{w.shortage_bags > 0 ? `-${w.shortage_bags}` : w.excess_bags > 0 ? `+${w.excess_bags}` : "0"}</td>

@@ -13,7 +13,7 @@ const field = "block w-full h-11 px-2 rounded-lg border border-slate-300 bg-whit
 type Props = {
   kind?: "RECEIPT" | "ISSUE";
   operation: { id: number; contractor_id: number; depot_id: number; is_locked: boolean };
-  wagons: Array<{ id: number; wagon_number: string }>;
+  wagons: Array<{ id: number; wagon_number: string; expected_bags?: number; expected_weight_mt?: string; balance_bags?: number }>;
   gangs: Array<{ id: number; gang_code: string; gang_name: string; contractor_id: number; assigned_depot_id?: number | null; availability_status: string }>;
   trucks: Array<{ id: number; registration_number: string; contractor_id: number; status: string }>;
   activities: MasterBundle["activityTypes"];
@@ -46,6 +46,15 @@ export function ReceiptWagonAssignment({ kind = "RECEIPT", operation, wagons, ga
     : issue && !truckOptions.length ? "Add or import an active truck for this contractor first."
     : !issue && !wagons.length ? "Add or import a wagon first." : "";
   const canAssign = !blocked;
+  const selectedWagon = wagons.find((w) => String(w.id) === wagon);
+  const wagonLabel = (w: Props["wagons"][number]) => `${w.wagon_number}${w.expected_bags != null ? ` · ${w.expected_bags} bags` : ""}${w.expected_weight_mt != null ? ` · ${w.expected_weight_mt} MT` : ""}`;
+  function chooseWagon(id: string) {
+    setWagon(id);
+    if (!issue) {
+      const selected = wagons.find((w) => String(w.id) === id);
+      setBags(selected?.expected_bags ? String(selected.expected_bags) : "");
+    }
+  }
 
   async function assign(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -89,8 +98,8 @@ export function ReceiptWagonAssignment({ kind = "RECEIPT", operation, wagons, ga
         {issue && <label className="text-xs font-medium">Truck<select className={field} value={truck} required onChange={(e) => setTruck(e.target.value)}>
           <option value="">Select truck</option>{truckOptions.map((t) => <option key={t.id} value={t.id}>{t.registration_number}</option>)}
         </select></label>}
-        {!issue && <label className="text-xs font-medium">Wagon<select className={field} value={wagon} required onChange={(e) => setWagon(e.target.value)}>
-          <option value="">Select wagon</option>{wagons.map((w) => <option key={w.id} value={w.id}>{w.wagon_number}</option>)}
+        {!issue && <label className="text-xs font-medium">Wagon<select className={field} value={wagon} required onChange={(e) => chooseWagon(e.target.value)}>
+          <option value="">Select wagon</option>{wagons.map((w) => <option key={w.id} value={w.id}>{wagonLabel(w)}</option>)}
         </select></label>}
         <label className="text-xs font-medium">Gang<select className={field} value={gang} required onChange={(e) => setGang(e.target.value)}>
           <option value="">Select gang</option>{options.map((g) => <option key={g.id} value={g.id}>{g.gang_code} – {g.gang_name}</option>)}
@@ -102,7 +111,7 @@ export function ReceiptWagonAssignment({ kind = "RECEIPT", operation, wagons, ga
         {issue && (wagons.length > 0 || requiresWagon) && <label className="text-xs font-medium">{requiresWagon ? "Wagon" : "Wagon (optional)"}
           <select className={field} value={wagon} required={requiresWagon} onChange={(e) => setWagon(e.target.value)}>
             <option value="">{wagons.length ? "Select wagon" : "Add or import a wagon first"}</option>
-            {wagons.map((w) => <option key={w.id} value={w.id}>{w.wagon_number}</option>)}
+            {wagons.map((w) => <option key={w.id} value={w.id}>{wagonLabel(w)}</option>)}
           </select></label>}
         {!issue && requiresTruck && <label className="text-xs font-medium">Truck for direct loading<select className={field} value={truck} required onChange={(e) => setTruck(e.target.value)}>
           <option value="">{truckOptions.length ? "Select truck" : "No truck for this contractor"}</option>
@@ -111,6 +120,9 @@ export function ReceiptWagonAssignment({ kind = "RECEIPT", operation, wagons, ga
         <label className="text-xs font-medium">Planned bags<input className={field} type="number" inputMode="numeric" min="1" max="2147483647" step="1" required value={bags} onChange={(e) => setBags(e.target.value)} /></label>
         <button type="submit" className="touch-btn bg-fci-700 text-white text-sm self-end">{busy ? "Assigning…" : issue ? "Assign Truck and Gang" : "Assign Gang"}</button>
       </fieldset>
+      {!issue && selectedWagon && <p role="status" className="text-sm text-slate-600">
+        {wagonLabel(selectedWagon)}{selectedWagon.balance_bags != null ? ` · ${selectedWagon.balance_bags} balance bags` : ""}. Adjust planned bags for a partial gang or truck assignment.
+      </p>}
       {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
       {notice && <p role="status" className="text-sm text-emerald-800">{notice}</p>}
     </form>

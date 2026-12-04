@@ -2,10 +2,10 @@ import io
 import re
 from zipfile import ZipFile
 from datetime import datetime, date, timezone
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
 from fastapi import APIRouter, Depends, HTTPException, Request, UploadFile, File, Form
 from fastapi.responses import Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -43,6 +43,7 @@ from app.schemas import (
 from app.security import get_current_user, require_admin, enforce_depot_access, get_allowed_depot_ids, get_client_ip
 from app.services.audit import write_audit_log
 from app.services.reconciliation import reconcile_wagon, reconcile_operation
+from app.services.dispatch_sheet import read_dispatch_sheet, wagon_values, UPLOAD_LIMIT
 
 router = APIRouter(prefix="/api/v1/operations", tags=["Operations (Receipt & Issue)"])
 
@@ -135,6 +136,13 @@ def create_operation(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    op = _create_operation_record(payload, request, current_user, db)
+    db.commit()
+    db.refresh(op)
+    return _serialize_op(op)
+
+
+def _create_operation_record(payload: OperationCreate, request: Request, current_user: User, db: Session):
     kind = payload.operation_kind.upper()
     subtype = payload.operation_subtype.upper()
     subtypes = {
@@ -153,7 +161,7 @@ def create_operation(
             enforce_depot_access(current_user, existing.depot_id)
             if existing.depot_id != payload.depot_id or existing.operation_kind != kind:
                 raise HTTPException(409, "This request was already used for a different operation.")
-            return _serialize_op(existing)
+            return existing
 
     depot = db.get(Depot, payload.depot_id)
     commodity = db.get(Commodity, payload.commodity_id)
@@ -227,9 +235,8 @@ def create_operation(
         updated_value={"operation_number": op.operation_number, "kind": kind, "expected_bags": op.expected_bags},
         ip_address=get_client_ip(request),
     )
-    db.commit()
-    db.refresh(op)
-    return _serialize_op(op)
+    db.flush()
+    return op
 
 
 @router.get("/{operation_id}")
@@ -365,27 +372,90 @@ def wagon_template(operation_id: int, current_user: User = Depends(get_current_u
 def _wagon_values(cells):
     if any(cell.data_type in {"f", "e"} for cell in cells):
         raise ValueError("Formulas and Excel errors are not allowed.")
-    number, kind, bags, weight, remarks = [cell.value for cell in cells]
-    if isinstance(number, int) and not isinstance(number, bool) and len(str(number)) <= 15:
-        number = str(number)
-    if not isinstance(number, str) or not re.fullmatch(r"[A-Z0-9][A-Z0-9 ./-]{0,39}", number.strip().upper()):
-        raise ValueError("Invalid wagon number. Store long numbers or leading zeros as Excel text.")
-    number = number.strip().upper()
-    kind = str(kind).strip().upper() if kind is not None else ""
-    remarks = str(remarks).strip() if remarks is not None else ""
-    if len(kind) > 40 or len(remarks) > 500:
-        raise ValueError("Wagon type or remarks are too long.")
+    return wagon_values(*(cell.value for cell in cells))
+
+
+def _check_dispatch_access(user: User):
+    if get_allowed_depot_ids(user) is not None and "receipt" not in (user.module_permissions or []):
+        raise HTTPException(403, "Receipt access is required to upload a dispatch sheet.")
+
+
+@router.get("/dispatch-sheet/template")
+def dispatch_sheet_template(current_user: User = Depends(get_current_user)):
+    _check_dispatch_access(current_user)
+    book = Workbook()
+    sheet = book.active
+    sheet.title = "Dispatch"
+    sheet.append(("Wagon Number", "Bags", "Weight MT", "Wagon Type", "Remarks"))
+    sheet.column_dimensions["A"].number_format = "@"
+    for column, size in zip("ABCDE", (27, 20, 23, 18, 40)):
+        sheet.column_dimensions[column].width = size
+    sheet.freeze_panes = "A2"
+    output = io.BytesIO()
+    book.save(output)
+    book.close()
+    return Response(output.getvalue(), media_type=XLSX_MEDIA, headers={
+        "Content-Disposition": 'attachment; filename="fci-dispatch-sheet.xlsx"'
+    })
+
+
+@router.post("/dispatch-sheet/preview")
+async def preview_dispatch_sheet(file: UploadFile = File(...), current_user: User = Depends(get_current_user)):
+    _check_dispatch_access(current_user)
+    _, report = read_dispatch_sheet(await file.read(UPLOAD_LIMIT + 1), file.filename or "")
+    return report
+
+
+@router.post("/receipt-with-dispatch-sheet", status_code=201)
+async def create_receipt_with_dispatch_sheet(
+    request: Request, payload: str = Form(...), file: UploadFile = File(...),
+    current_user: User = Depends(get_current_user), db: Session = Depends(get_db),
+):
+    _check_dispatch_access(current_user)
     try:
-        bags = Decimal(str(bags)) if bags not in (None, "") else Decimal(0)
-        weight = Decimal(str(weight)) if weight not in (None, "") else Decimal(0)
-        if (not bags.is_finite() or not weight.is_finite() or not 0 <= bags <= Decimal("2147483647")
-            or not 0 <= weight <= Decimal("9999999999.9999")
-            or bags != bags.quantize(Decimal(1)) or weight != weight.quantize(Decimal("0.0001"))):
-            raise ValueError
-    except (InvalidOperation, ValueError):
-        raise ValueError("Expected bags must be non-negative whole numbers; expected MT allows four decimal places.")
-    return dict(wagon_number=number, wagon_type=kind or "BCN", expected_bags=int(bags),
-                expected_weight_mt=weight, balance_bags=int(bags), remarks=remarks or None)
+        details = OperationCreate.model_validate_json(payload)
+    except ValidationError:
+        raise HTTPException(422, "Enter valid receipt details before uploading the dispatch sheet.")
+    if details.operation_kind.upper() != "RECEIPT" or details.operation_subtype.upper() != "RAILWAY_RECEIPT":
+        raise HTTPException(400, "Dispatch sheets can create railway receipt operations only.")
+    # Check scope before looking up a previous request or creating any records.
+    enforce_depot_access(current_user, details.depot_id)
+    if not details.idempotency_key or len(details.idempotency_key) > 100:
+        raise HTTPException(400, "A receipt request key is required. Refresh the form and try again.")
+    previous = db.query(Operation).filter_by(idempotency_key=details.idempotency_key).first()
+    if previous:
+        if (previous.depot_id != details.depot_id or previous.operation_kind != "RECEIPT"
+            or previous.operation_subtype != "RAILWAY_RECEIPT"):
+            raise HTTPException(409, "This request was already used for a different operation.")
+        return _serialize_op(previous)
+    wagons, report = read_dispatch_sheet(await file.read(UPLOAD_LIMIT + 1), file.filename or "")
+    if report["invalid"] or not wagons:
+        raise HTTPException(400, "Receipt was not created. Preview the dispatch sheet and correct all invalid rows.")
+    details = details.model_copy(update={"planned_wagons": len(wagons), "expected_bags": report["total_bags"],
+                                         "expected_weight_mt": Decimal(report["total_weight_mt"])})
+    try:
+        op = _create_operation_record(details, request, current_user, db)
+        rake_id = op.rakes[0].id if op.rakes else None
+        for values in wagons:
+            wagon = RailwayWagon(**values, operation_id=op.id, commodity_id=op.commodity_id, rake_id=rake_id)
+            db.add(wagon)
+            db.flush()
+            write_audit_log(db, user=current_user, action="WAGON_DISPATCH_IMPORTED", entity_type="WAGON", entity_id=wagon.id,
+                            updated_value={"wagon_number": wagon.wagon_number, "operation_id": op.id},
+                            ip_address=get_client_ip(request))
+        db.commit()
+        db.refresh(op)
+    except IntegrityError:
+        db.rollback()
+        # A retry racing with the original request must not create another receipt.
+        previous = db.query(Operation).filter_by(idempotency_key=details.idempotency_key).first()
+        if previous and previous.depot_id == details.depot_id and previous.operation_kind == "RECEIPT":
+            return _serialize_op(previous)
+        raise HTTPException(409, "Receipt was not created. Refresh and try again.")
+    except Exception:
+        db.rollback()
+        raise
+    return _serialize_op(op)
 
 
 @router.post("/{operation_id}/wagons/import-excel")

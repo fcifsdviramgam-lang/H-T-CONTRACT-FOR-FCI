@@ -1,0 +1,114 @@
+// @vitest-environment jsdom
+import React from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { OperationsPage } from "../pages/OperationsPage";
+import { ReceiptWagonAssignment } from "../components/ReceiptWagonAssignment";
+import { apiFetch } from "../services/api";
+import type { AuthUser, MasterBundle } from "../types";
+
+vi.mock("../services/api", () => ({ apiFetch: vi.fn(), downloadFile: vi.fn() }));
+const api = vi.mocked(apiFetch);
+const masters: MasterBundle = {
+  depots: [{ id: 1, code: "DEP", name: "Receipt depot" }], sidings: [], godowns: [],
+  contractors: [{ id: 2, code: "CTR", name: "Receipt contractor" }],
+  commodities: [{ id: 3, code: "WHT", name: "Wheat", default_bag_weight_kg: "50" }],
+  contracts: [{ id: 4, contract_number: "FCI-4", depot_id: 1, contractor_id: 2, contract_type: "HTC",
+    commencement_date: "2000-01-01", expiry_date: "2099-12-31", default_gst_percent: "0", default_tds_percent: "0", rounding_rule: "NEAREST_PAISA" }],
+  activityTypes: [{ id: 5, code: "DIRECT_WAGON_TO_TRUCK", name: "Direct loading", category: "RECEIPT", is_composite: true }],
+};
+const user: AuthUser = { id: 1, username: "field", full_name: "Field", role: "FIELD_USER", role_name: "Field",
+  status: "ACTIVE", must_change_password: false, module_permissions: ["receipt"], preferred_language: "en", locations: [] };
+const wagon = { id: 11, wagon_number: "00123456789", expected_bags: 120, expected_weight_mt: "6.6667", balance_bags: 120 };
+const preview = { ready: 1, invalid: 0, total_bags: 120, total_weight_mt: "6.6667", rows: [{ row: 2, status: "ready", ...wagon }] };
+const operation = { id: 10, operation_number: "RCP-10", operation_kind: "RECEIPT", contractor_id: 2, depot_id: 1,
+  commodity_id: 3, is_locked: false, expected_bags: 120, planned_wagons: 1, expected_weight_mt: "6.6667", status: "DRAFT", rakes: [] };
+
+beforeEach(() => {
+  api.mockReset();
+  localStorage.clear();
+  api.mockImplementation(async (path) => {
+    if (path === "/api/v1/operations/dispatch-sheet/preview") return preview;
+    if (path === "/api/v1/operations/receipt-with-dispatch-sheet" || path === "/api/v1/operations/10") return operation;
+    if (path === "/api/v1/operations/10/wagons") return [wagon];
+    return [];
+  });
+});
+afterEach(cleanup);
+
+function receiptPage() {
+  render(<OperationsPage kind="RECEIPT" user={user} masters={masters} lang="en" onOfflineQueued={vi.fn()} onRefreshMasters={vi.fn().mockResolvedValue(undefined)} />);
+  fireEvent.change(screen.getByLabelText("Contract"), { target: { value: "4" } });
+  fireEvent.change(screen.getByLabelText("Commodity"), { target: { value: "3" } });
+}
+async function upload() {
+  fireEvent.change(screen.getByLabelText("Dispatch sheet"), { target: { files: [new File(["fixture"], "dispatch.xlsx")] } });
+  expect((screen.getByRole("button", { name: "Create Receipt with Dispatch Sheet" }) as HTMLButtonElement).disabled).toBe(true);
+  fireEvent.click(screen.getByRole("button", { name: "Preview dispatch sheet" }));
+  await screen.findByRole("table", { name: "Dispatch sheet preview" });
+}
+
+describe("receipt dispatch sheet", () => {
+  it("previews before creation, submits one multipart request and loads the imported wagon for assignment", async () => {
+    receiptPage();
+    await upload();
+    expect((screen.getByLabelText("Expected bags") as HTMLInputElement).value).toBe("120");
+    fireEvent.click(screen.getByRole("button", { name: "Create Receipt with Dispatch Sheet" }));
+    const assignment = await screen.findByRole("form", { name: "Assign gang to receipt wagon" });
+    expect(within(assignment).getByRole("option", { name: "00123456789 · 120 bags · 6.6667 MT" })).toBeTruthy();
+    const requests = api.mock.calls.filter(([path]) => path === "/api/v1/operations/receipt-with-dispatch-sheet");
+    expect(requests).toHaveLength(1);
+    const body = requests[0][1]?.body as FormData;
+    expect((body.get("file") as File).name).toBe("dispatch.xlsx");
+    expect(JSON.parse(String(body.get("payload")))).toMatchObject({ expected_bags: 120, planned_wagons: 1, expected_weight_mt: "6.6667" });
+    expect(api.mock.calls.some(([path, options]) => path === "/api/v1/operations" && options?.method === "POST")).toBe(false);
+  });
+
+  it("blocks invalid rows and removes a selected sheet when switching to road receipt", async () => {
+    api.mockImplementation(async (path) => path === "/api/v1/operations/dispatch-sheet/preview"
+      ? { ...preview, invalid: 1, rows: [{ row: 2, status: "invalid", detail: "Duplicate wagon" }] } : []);
+    receiptPage();
+    await upload();
+    expect((screen.getByRole("button", { name: "Create Receipt with Dispatch Sheet" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByText("Duplicate wagon")).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("Operation type"), { target: { value: "ROAD_RECEIPT" } });
+    expect(screen.queryByLabelText("Dispatch sheet")).toBeNull();
+    expect((screen.getByRole("button", { name: "Create Operation" }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("keeps the request key on a failed creation so retrying cannot duplicate the receipt", async () => {
+    const normal = api.getMockImplementation()!;
+    let tries = 0;
+    api.mockImplementation(async (path, options) => {
+      if (path === "/api/v1/operations/receipt-with-dispatch-sheet" && tries++ === 0) throw new Error("Connection lost");
+      return normal(path, options);
+    });
+    receiptPage();
+    await upload();
+    fireEvent.click(screen.getByRole("button", { name: "Create Receipt with Dispatch Sheet" }));
+    await screen.findByText("Connection lost");
+    fireEvent.click(screen.getByRole("button", { name: "Create Receipt with Dispatch Sheet" }));
+    await screen.findByRole("form", { name: "Assign gang to receipt wagon" });
+    const keys = api.mock.calls.filter(([path]) => path === "/api/v1/operations/receipt-with-dispatch-sheet")
+      .map(([, options]) => JSON.parse(String((options?.body as FormData).get("payload"))).idempotency_key);
+    expect(keys).toHaveLength(2);
+    expect(keys[0]).toBeTruthy();
+    expect(keys[0]).toBe(keys[1]);
+  });
+
+  it("shows wagon bags and MT, fills planned bags, and allows a partial truck and gang assignment", async () => {
+    const onAssigned = vi.fn().mockResolvedValue(undefined);
+    render(<ReceiptWagonAssignment operation={operation} wagons={[wagon]} activities={masters.activityTypes}
+      gangs={[{ id: 6, gang_code: "G6", gang_name: "Receipt gang", contractor_id: 2, assigned_depot_id: 1, availability_status: "AVAILABLE" }]}
+      trucks={[{ id: 7, registration_number: "GJ00DS0001", contractor_id: 2, status: "AVAILABLE" }]} onAssigned={onAssigned} />);
+    fireEvent.change(screen.getByLabelText("Wagon"), { target: { value: "11" } });
+    expect((screen.getByLabelText("Planned bags") as HTMLInputElement).value).toBe("120");
+    fireEvent.change(screen.getByLabelText("Gang"), { target: { value: "6" } });
+    fireEvent.change(screen.getByLabelText("Work"), { target: { value: "DIRECT_WAGON_TO_TRUCK" } });
+    fireEvent.change(screen.getByLabelText("Truck for direct loading"), { target: { value: "7" } });
+    fireEvent.change(screen.getByLabelText("Planned bags"), { target: { value: "60" } });
+    fireEvent.click(screen.getByRole("button", { name: "Assign Gang" }));
+    await waitFor(() => expect(onAssigned).toHaveBeenCalledOnce());
+    expect(JSON.parse(String(api.mock.calls[0][1]?.body))).toEqual({ wagon_id: 11, gang_id: 6, truck_id: 7, activity_type_id: 5, planned_bags: 60 });
+  });
+});
