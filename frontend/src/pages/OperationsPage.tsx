@@ -1,4 +1,5 @@
 import { ReceiptWagonAssignment } from "../components/ReceiptWagonAssignment";
+import { ReceiptGangWorkDone, type ReceiptGangWork } from "../components/ReceiptGangWorkDone";
 import React, { useEffect, useRef, useState } from "react";
 import { Plus, Repeat, CheckCircle2, Activity } from "lucide-react";
 import { apiFetch } from "../services/api";
@@ -34,6 +35,7 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({ kind, user, mast
   const [wagons, setWagons] = useState<any[]>([]);
   const [txns, setTxns] = useState<any[]>([]);
   const [liveRows, setLiveRows] = useState<any[]>([]);
+  const [receiptWork, setReceiptWork] = useState<ReceiptGangWork | null>(null);
   const [gangs, setGangs] = useState<any[]>([]);
   const [trucks, setTrucks] = useState<any[]>([]);
   const [msg, setMsg] = useState("");
@@ -122,6 +124,7 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({ kind, user, mast
   };
 
   const loadSelected = async (opId: number) => {
+    if (selectedOp?.id !== opId) setReceiptWork(null);
     const [detail, wList, txList, live] = await Promise.all([
       apiFetch<any>(`/api/v1/operations/${opId}`),
       apiFetch<any[]>(`/api/v1/operations/${opId}/wagons`),
@@ -531,6 +534,7 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({ kind, user, mast
           {ops.map((o) => (
             <button
               key={o.id}
+              disabled={receiptWork !== null}
               onClick={() => loadSelected(o.id)}
               className={`text-left p-3 rounded-xl border transition ${
                 selectedOp?.id === o.id ? "border-fci-600 bg-fci-50" : "border-slate-200 hover:bg-slate-50"
@@ -633,6 +637,73 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({ kind, user, mast
             </div>
           </div>
 
+          {/* Gang-to-Wagon/Truck Multi-Allocation Workbench & Live Monitor */}
+          <div className="bg-white rounded-xl border border-slate-200 p-4 space-y-3">
+            <h4 className="text-sm font-bold text-slate-800 flex items-center gap-2">
+              <Activity className="w-4 h-4 text-fci-700" /> {kind === "RECEIPT" ? "Wagon, Gang Allotment and Work Done" : "Gang-to-Wagon & Truck Allocation + Live Monitor"}
+            </h4>
+            <ReceiptWagonAssignment key={`${kind}-${selectedOp.id}`} kind={kind} operation={selectedOp} wagons={wagons} gangs={gangs}
+              trucks={trucks} activities={filteredActivities} onAssigned={() => loadSelected(selectedOp.id)} />
+            {kind === "RECEIPT" && <p className="text-sm text-slate-600">Select a wagon, gang, work activity and allotted bags. After the gang finishes, choose Record work done for that allotment below.</p>}
+            {receiptWork && <ReceiptGangWorkDone key={`${selectedOp.id}-${receiptWork.id}`} assignment={receiptWork} locked={selectedOp.is_locked}
+              receiptDate={selectedOp.operation_date} onCancel={() => setReceiptWork(null)} onSaved={async () => {
+                await loadSelected(selectedOp.id); await loadList(); setReceiptWork(null); setMsg("Gang work recorded and allotment completed. Actual work is ready for administrator verification.");
+              }} />}
+            <details className="border-t border-slate-200 pt-2">
+              <summary className="cursor-pointer text-sm font-medium text-slate-700">Advanced multi-wagon or multi-truck allocation</summary>
+              <div className="pt-3">{advancedAllocationForm}</div>
+            </details>
+
+            {liveRows.length > 0 && (
+              <div className="overflow-x-auto">
+                <table aria-label="Gang work allotments" className="w-full text-xs border-collapse">
+                  <thead>
+                    <tr className="bg-slate-100 text-left">
+                      <th className="p-2 border">Wagon</th>
+                      <th className="p-2 border">Truck</th>
+                      <th className="p-2 border">Gang</th>
+                      <th className="p-2 border">Labour</th>
+                      <th className="p-2 border">Activity</th>
+                      <th className="p-2 border">Allotted bags</th>
+                      <th className="p-2 border">Work done bags</th>
+                      <th className="p-2 border">Balance</th>
+                      <th className="p-2 border">Started (IST)</th>
+                      <th className="p-2 border">Completed (IST)</th>
+                      <th className="p-2 border">Status</th>
+                      <th className="p-2 border">Action</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {liveRows.map((r) => (
+                      <tr key={r.id}>
+                        <td className="p-2 border">{r.wagon_number}</td>
+                        <td className="p-2 border">{r.truck_number}</td>
+                        <td className="p-2 border font-semibold">{r.gang_code}</td>
+                        <td className="p-2 border">{r.labour_count}</td>
+                        <td className="p-2 border">{r.handling_activity}</td>
+                        <td className="p-2 border">{r.planned_bags}</td>
+                        <td className="p-2 border">{r.actual_bags}</td>
+                        <td className="p-2 border">{r.balance_bags}</td>
+                        <td className="p-2 border">{displayIst(r.start_time)}</td>
+                        <td className="p-2 border">{displayIst(r.completion_time)}</td>
+                        <td className="p-2 border">
+                          <span className={`px-2 py-0.5 rounded-full font-semibold ${
+                            r.status === "COMPLETED" ? "bg-emerald-100 text-emerald-800" : r.status === "IN_PROGRESS" ? "bg-amber-100 text-amber-800" : "bg-slate-200 text-slate-700"
+                          }`}>{r.status}</span>
+                        </td>
+                        <td className="p-2 border">
+                          {!selectedOp.is_locked && (r.status === "ASSIGNED" || r.status === "IN_PROGRESS") && (
+                            <button onClick={() => kind === "RECEIPT" && r.wagon_number !== "-" ? setReceiptWork(r) : void completeAssignment(r)} className="px-2 py-1 rounded bg-emerald-700 text-white font-medium">{kind === "RECEIPT" && r.wagon_number !== "-" ? "Record work done" : "Complete"}</button>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+
           {/* Mobile-First Universal Handling Activity Entry */}
           <form onSubmit={handleQuickHandlingSubmit} className="bg-white rounded-xl border border-slate-200 p-4 space-y-3">
             <div className="flex items-center justify-between">
@@ -668,68 +739,6 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({ kind, user, mast
             </div>
             <button type="submit" disabled={savingHandling || selectedOp.is_locked} className="touch-btn bg-fci-700 hover:bg-fci-800 text-white text-sm disabled:opacity-50">{savingHandling ? "Saving…" : `${t(lang, "quickSave")} Activity`}</button>
           </form>
-
-          {/* Gang-to-Wagon/Truck Multi-Allocation Workbench & Live Monitor */}
-          <div className="bg-white rounded-xl border border-slate-200 p-4 space-y-3">
-            <h4 className="text-sm font-bold text-slate-800 flex items-center gap-2">
-              <Activity className="w-4 h-4 text-fci-700" /> Gang-to-Wagon &amp; Truck Allocation + Live Monitor
-            </h4>
-            <ReceiptWagonAssignment key={`${kind}-${selectedOp.id}`} kind={kind} operation={selectedOp} wagons={wagons} gangs={gangs}
-              trucks={trucks} activities={filteredActivities} onAssigned={() => loadSelected(selectedOp.id)} />
-            <details className="border-t border-slate-200 pt-2">
-              <summary className="cursor-pointer text-sm font-medium text-slate-700">Advanced multi-wagon or multi-truck allocation</summary>
-              <div className="pt-3">{advancedAllocationForm}</div>
-            </details>
-
-            {liveRows.length > 0 && (
-              <div className="overflow-x-auto">
-                <table className="w-full text-xs border-collapse">
-                  <thead>
-                    <tr className="bg-slate-100 text-left">
-                      <th className="p-2 border">Wagon</th>
-                      <th className="p-2 border">Truck</th>
-                      <th className="p-2 border">Gang</th>
-                      <th className="p-2 border">Labour</th>
-                      <th className="p-2 border">Activity</th>
-                      <th className="p-2 border">Planned</th>
-                      <th className="p-2 border">Actual</th>
-                      <th className="p-2 border">Balance</th>
-                      <th className="p-2 border">Started (IST)</th>
-                      <th className="p-2 border">Completed (IST)</th>
-                      <th className="p-2 border">Status</th>
-                      <th className="p-2 border">Action</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {liveRows.map((r) => (
-                      <tr key={r.id}>
-                        <td className="p-2 border">{r.wagon_number}</td>
-                        <td className="p-2 border">{r.truck_number}</td>
-                        <td className="p-2 border font-semibold">{r.gang_code}</td>
-                        <td className="p-2 border">{r.labour_count}</td>
-                        <td className="p-2 border">{r.handling_activity}</td>
-                        <td className="p-2 border">{r.planned_bags}</td>
-                        <td className="p-2 border">{r.actual_bags}</td>
-                        <td className="p-2 border">{r.balance_bags}</td>
-                        <td className="p-2 border">{displayIst(r.start_time)}</td>
-                        <td className="p-2 border">{displayIst(r.completion_time)}</td>
-                        <td className="p-2 border">
-                          <span className={`px-2 py-0.5 rounded-full font-semibold ${
-                            r.status === "COMPLETED" ? "bg-emerald-100 text-emerald-800" : r.status === "IN_PROGRESS" ? "bg-amber-100 text-amber-800" : "bg-slate-200 text-slate-700"
-                          }`}>{r.status}</span>
-                        </td>
-                        <td className="p-2 border">
-                          {!selectedOp.is_locked && (r.status === "ASSIGNED" || r.status === "IN_PROGRESS") && (
-                            <button onClick={() => completeAssignment(r)} className="px-2 py-1 rounded bg-emerald-700 text-white font-medium">Complete</button>
-                          )}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </div>
 
           {/* Recorded Transactions */}
           <div className="bg-white rounded-xl border border-slate-200 p-4">

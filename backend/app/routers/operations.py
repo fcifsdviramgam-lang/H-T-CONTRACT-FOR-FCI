@@ -679,7 +679,7 @@ class ReceiptWagonAssignment(BaseModel):
     planned_bags: int = Field(gt=0, le=2147483647)
 
 
-RECEIPT_WAGON_WORK = {"PILLING", "DE_PILLING", "DIRECT_WAGON_TO_TRUCK"}
+RECEIPT_TRUCK_WORK = {"DIRECT_WAGON_TO_TRUCK", "PLATFORM_TO_TRUCK", "TRUCK_UNLOADING_DEPOT", "TRANSPORTATION"}
 
 
 @router.post("/{operation_id}/receipt-wagon-assignments", status_code=201)
@@ -706,14 +706,14 @@ def assign_receipt_wagon(
         or gang.contractor_id != op.contractor_id or gang.assigned_depot_id not in (None, op.depot_id)):
         raise HTTPException(400, "Select an active gang for this contractor and depot.")
     activity = db.get(HandlingActivityType, payload.activity_type_id)
-    if not activity or not activity.is_active or activity.code not in RECEIPT_WAGON_WORK or activity.category not in ("RECEIPT", "BOTH"):
-        raise HTTPException(400, "Choose Pilling, De-pilling, or Direct wagon-to-truck loading.")
-    if activity.code == "DIRECT_WAGON_TO_TRUCK":
+    if not activity or not activity.is_active or activity.category not in ("RECEIPT", "BOTH"):
+        raise HTTPException(400, "Choose an active Receipt work activity.")
+    if activity.code in RECEIPT_TRUCK_WORK:
         truck = db.get(Truck, payload.truck_id) if payload.truck_id else None
         if not truck or not truck.is_active or truck.status == "UNAVAILABLE" or truck.contractor_id != op.contractor_id:
-            raise HTTPException(400, "Select an active truck for this contractor for direct loading.")
+            raise HTTPException(400, "Select an active truck for this contractor for truck work.")
     elif payload.truck_id is not None:
-        raise HTTPException(400, "Only direct loading in this form requires a truck.")
+        raise HTTPException(400, "Select truck work to allot a truck with this gang.")
     duplicate = db.query(GangAssignment.id).filter(
         GangAssignment.operation_id == operation_id, GangAssignment.wagon_id == wagon.id,
         GangAssignment.gang_id == gang.id, GangAssignment.activity_type_id == activity.id,
@@ -797,9 +797,20 @@ def update_gang_allocation(
     ga = db.query(GangAssignment).filter(GangAssignment.id == assignment_id).first()
     if not ga:
         raise HTTPException(status_code=404, detail="Gang assignment not found.")
-    op = db.query(Operation).filter(Operation.id == ga.operation_id).first()
+    op = db.query(Operation).filter(Operation.id == ga.operation_id).with_for_update().first()
     if op:
         enforce_operation_access(current_user, op)
+        ga = db.query(GangAssignment).filter_by(id=assignment_id).populate_existing().with_for_update().one()
+        if get_allowed_depot_ids(current_user) is not None and op.operation_kind.lower() not in (current_user.module_permissions or []):
+            raise HTTPException(403, "Access to this operation's work module is required.")
+        if op.is_locked:
+            raise HTTPException(403, "Operation is locked.")
+        recorded = db.query(HandlingTransaction.id).filter_by(idempotency_key=f"receipt-gang-work:{ga.id}").first()
+        if recorded and (("actual_bags" in payload and payload["actual_bags"] != ga.actual_bags)
+            or (payload.get("status") and str(payload["status"]).upper() != ga.status)):
+            raise HTTPException(409, "This work has been recorded. Use the administrator's transaction correction workflow.")
+        if "actual_bags" in payload and (type(payload["actual_bags"]) is not int or not 0 <= payload["actual_bags"] <= 2147483647):
+            raise HTTPException(400, "Enter actual bags as a whole number between 0 and 2147483647.")
         if op.operation_kind == "ISSUE":
             if get_allowed_depot_ids(current_user) is not None and "issue" not in (current_user.module_permissions or []):
                 raise HTTPException(403, "Issue access is required for this depot.")
@@ -855,8 +866,12 @@ def live_operation_monitor(operation_id: int, current_user: User = Depends(get_c
     enforce_operation_access(current_user, op)
 
     assignments = db.query(GangAssignment).filter(GangAssignment.operation_id == operation_id).order_by(GangAssignment.id.desc()).all()
+    work_records = {txn.idempotency_key: txn for txn in db.query(HandlingTransaction).filter(
+        HandlingTransaction.operation_id == operation_id, HandlingTransaction.idempotency_key.like("receipt-gang-work:%")).all()}
     rows = []
     for a in assignments:
+        work_record = work_records.get(f"receipt-gang-work:{a.id}")
+        actual_bags = work_record.actual_bags if work_record else a.actual_bags
         w = db.query(RailwayWagon).filter(RailwayWagon.id == a.wagon_id).first() if a.wagon_id else None
         g = db.query(LabourGang).filter(LabourGang.id == a.gang_id).first()
         from app.models import Truck, HandlingActivityType
@@ -870,9 +885,10 @@ def live_operation_monitor(operation_id: int, current_user: User = Depends(get_c
             "subgroup_label": a.subgroup_label,
             "labour_count": a.labour_count,
             "handling_activity": act.name if act else "-",
+            "activity_code": act.code if act else "",
             "planned_bags": a.planned_bags,
-            "actual_bags": a.actual_bags,
-            "balance_bags": max(0, a.planned_bags - a.actual_bags),
+            "actual_bags": actual_bags,
+            "balance_bags": max(0, a.planned_bags - actual_bags),
             "start_time": a.start_time.isoformat() if a.start_time else None,
             "completion_time": a.completion_time.isoformat() if a.completion_time else None,
             "status": a.status,
