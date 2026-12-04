@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { OperationsPage } from "../pages/OperationsPage";
 import { ReceiptWagonAssignment } from "../components/ReceiptWagonAssignment";
+import { ReceiptGangWorkDone } from "../components/ReceiptGangWorkDone";
 import { WagonExcelImport } from "../components/WagonExcelImport";
 import { apiFetch } from "../services/api";
 import type { AuthUser, MasterBundle } from "../types";
@@ -50,6 +51,69 @@ async function upload() {
 }
 
 describe("receipt dispatch sheet", () => {
+  it("lets a field user allot wagon work, then record the gang's actual work without creating a movement", async () => {
+    const normal = api.getMockImplementation()!;
+    const day = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+    let rows: any[] = [], entries: any[] = [];
+    api.mockImplementation(async (path, options) => {
+      if (path.startsWith("/api/v1/operations?operation_kind=RECEIPT")) return [operation];
+      if (path === "/api/v1/operations/10") return { ...operation, operation_date: day };
+      if (path === "/api/v1/labour/gangs") return [{ id: 6, gang_code: "G6", gang_name: "Receipt gang", contractor_id: 2, assigned_depot_id: 1, availability_status: "AVAILABLE" }];
+      if (path === "/api/v1/trucks") return [{ id: 7, registration_number: "GJ00DS0001", contractor_id: 2, status: "AVAILABLE" }];
+      if (path === "/api/v1/operations/10/live-monitor") return [...rows];
+      if (path === "/api/v1/operations/10/transactions") return [...entries];
+      if (path === "/api/v1/operations/10/receipt-wagon-assignments") {
+        const body = JSON.parse(String(options?.body));
+        rows = [{ id: 20, wagon_number: wagon.wagon_number, gang_code: "G6", handling_activity: "Direct loading",
+          activity_code: "DIRECT_WAGON_TO_TRUCK", planned_bags: body.planned_bags, actual_bags: 0, balance_bags: body.planned_bags, status: "IN_PROGRESS" }];
+        return { created_assignment_ids: [20] };
+      }
+      if (path === "/api/v1/operations/allocations/20/receipt-work") {
+        const body = JSON.parse(String(options?.body));
+        rows = rows.map((row) => ({ ...row, status: "COMPLETED", actual_bags: body.actual_bags, balance_bags: row.planned_bags - body.actual_bags }));
+        entries = [{ id: 30, transaction_code: "HTX-GANG-WORK", actual_bags: body.actual_bags, activity_name: "Direct loading", approval_status: "SUBMITTED" }];
+        return { transaction_code: "HTX-GANG-WORK" };
+      }
+      return normal(path, options);
+    });
+    render(<OperationsPage kind="RECEIPT" user={user} masters={masters} lang="en" onOfflineQueued={vi.fn()} onRefreshMasters={vi.fn().mockResolvedValue(undefined)} />);
+    fireEvent.click(await screen.findByRole("button", { name: /RCP-10/ }));
+    const allocation = await screen.findByRole("form", { name: "Assign gang to receipt wagon" });
+    fireEvent.change(within(allocation).getByLabelText("Wagon"), { target: { value: "11" } });
+    fireEvent.change(within(allocation).getByLabelText("Gang"), { target: { value: "6" } });
+    fireEvent.change(within(allocation).getByLabelText("Work"), { target: { value: "DIRECT_WAGON_TO_TRUCK" } });
+    fireEvent.change(within(allocation).getByLabelText("Truck for direct loading"), { target: { value: "7" } });
+    fireEvent.change(within(allocation).getByLabelText("Allotted bags"), { target: { value: "60" } });
+    fireEvent.click(within(allocation).getByRole("button", { name: "Assign Gang" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Record work done" }));
+    const completion = screen.getByRole("form", { name: "Record receipt gang work done" });
+    expect(within(completion).getByText(/60 bags allotted/)).toBeTruthy();
+    fireEvent.change(within(completion).getByLabelText("Actual bags worked"), { target: { value: "50" } });
+    fireEvent.click(within(completion).getByRole("button", { name: "Save Work Done" }));
+    await screen.findByText("HTX-GANG-WORK");
+    const table = screen.getByRole("table", { name: "Gang work allotments" });
+    expect(within(table).getByText("50")).toBeTruthy();
+    expect(within(table).getByText("COMPLETED")).toBeTruthy();
+    expect(screen.queryByRole("form", { name: "Create Receipt Operation" })).toBeNull();
+    const completionCall = api.mock.calls.find(([path]) => path.endsWith("/20/receipt-work"));
+    expect(JSON.parse(String(completionCall?.[1]?.body))).toMatchObject({ actual_bags: 50, work_date: day, record_physical_movement: false });
+    expect(api.mock.calls.some(([path, options]) => options?.method === "POST" && ["/api/v1/operations", "/api/v1/operations/transactions"].includes(path))).toBe(false);
+  });
+
+  it("keeps actual work for retry and prevents internal work from adding physical stock", async () => {
+    api.mockRejectedValueOnce(new Error("Connection interrupted")).mockResolvedValueOnce({ transaction_code: "HTX-RETRY" });
+    const saved = vi.fn().mockResolvedValue(undefined);
+    render(<ReceiptGangWorkDone assignment={{ id: 20, wagon_number: "W01", gang_code: "G6", handling_activity: "Pilling",
+      activity_code: "PILLING", planned_bags: 60, actual_bags: 0, status: "IN_PROGRESS" }} locked={false} receiptDate="2000-01-01" onSaved={saved} onCancel={vi.fn()} />);
+    expect(screen.queryByRole("checkbox")).toBeNull();
+    fireEvent.change(screen.getByLabelText("Actual bags worked"), { target: { value: "50" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save Work Done" }));
+    await screen.findByText("Connection interrupted");
+    expect((screen.getByLabelText("Actual bags worked") as HTMLInputElement).value).toBe("50");
+    fireEvent.click(screen.getByRole("button", { name: "Save Work Done" }));
+    await waitFor(() => expect(saved).toHaveBeenCalledOnce());
+    expect(api.mock.calls[0]).toEqual(api.mock.calls[1]);
+  });
   it("lets field users open administrator operations without a movement creation form", async () => {
     const normal = api.getMockImplementation()!;
     api.mockImplementation(async (path, options) => path.startsWith("/api/v1/operations?operation_kind=RECEIPT") ? [operation] : normal(path, options));
@@ -166,11 +230,11 @@ describe("receipt dispatch sheet", () => {
       gangs={[{ id: 6, gang_code: "G6", gang_name: "Receipt gang", contractor_id: 2, assigned_depot_id: 1, availability_status: "AVAILABLE" }]}
       trucks={[{ id: 7, registration_number: "GJ00DS0001", contractor_id: 2, status: "AVAILABLE" }]} onAssigned={onAssigned} />);
     fireEvent.change(screen.getByLabelText("Wagon"), { target: { value: "11" } });
-    expect((screen.getByLabelText("Planned bags") as HTMLInputElement).value).toBe("120");
+    expect((screen.getByLabelText("Allotted bags") as HTMLInputElement).value).toBe("120");
     fireEvent.change(screen.getByLabelText("Gang"), { target: { value: "6" } });
     fireEvent.change(screen.getByLabelText("Work"), { target: { value: "DIRECT_WAGON_TO_TRUCK" } });
     fireEvent.change(screen.getByLabelText("Truck for direct loading"), { target: { value: "7" } });
-    fireEvent.change(screen.getByLabelText("Planned bags"), { target: { value: "60" } });
+    fireEvent.change(screen.getByLabelText("Allotted bags"), { target: { value: "60" } });
     fireEvent.click(screen.getByRole("button", { name: "Assign Gang" }));
     await waitFor(() => expect(onAssigned).toHaveBeenCalledOnce());
     expect(JSON.parse(String(api.mock.calls[0][1]?.body))).toEqual({ wagon_id: 11, gang_id: 6, truck_id: 7, activity_type_id: 5, planned_bags: 60 });

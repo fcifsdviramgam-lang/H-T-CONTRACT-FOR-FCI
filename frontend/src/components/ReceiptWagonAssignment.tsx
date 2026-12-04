@@ -2,11 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { apiFetch } from "../services/api";
 import type { MasterBundle } from "../types";
 
-const work = [
-  ["PILLING", "Pilling"],
-  ["DE_PILLING", "De-pilling"],
-  ["DIRECT_WAGON_TO_TRUCK", "Direct wagon-to-truck loading"],
-] as const;
+const receiptTruckWork = new Set(["DIRECT_WAGON_TO_TRUCK", "PLATFORM_TO_TRUCK", "TRUCK_UNLOADING_DEPOT", "TRANSPORTATION"]);
 const wagonWork = new Set(["DIRECT_TRUCK_TO_WAGON", "PLATFORM_TO_WAGON", "WAGON_LOADING"]);
 const field = "block w-full h-11 px-2 rounded-lg border border-slate-300 bg-white text-sm";
 
@@ -34,10 +30,9 @@ export function ReceiptWagonAssignment({ kind = "RECEIPT", operation, wagons, ga
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   const issue = kind === "ISSUE";
   const heading = issue ? "Assign truck and gang" : "Assign gang to receipt wagon";
-  const requiresTruck = issue || workCode === "DIRECT_WAGON_TO_TRUCK";
+  const requiresTruck = issue || receiptTruckWork.has(workCode);
   const requiresWagon = !issue || wagonWork.has(workCode);
-  const workOptions = issue ? activities.filter((a) => a.category === "ISSUE" || a.category === "BOTH")
-    .map((a) => [a.code, a.name] as const) : work.filter(([code]) => activities.some((a) => a.code === code));
+  const workOptions = activities.filter((a) => a.category === kind || a.category === "BOTH").map((a) => [a.code, a.name] as const);
   const options = gangs.filter((g) => g.contractor_id === operation.contractor_id &&
     (g.assigned_depot_id == null || g.assigned_depot_id === operation.depot_id) && g.availability_status !== "INACTIVE");
   const truckOptions = trucks.filter((t) => t.contractor_id === operation.contractor_id && t.status !== "UNAVAILABLE");
@@ -67,7 +62,7 @@ export function ReceiptWagonAssignment({ kind = "RECEIPT", operation, wagons, ga
         || !options.some((g) => String(g.id) === gang) || (requiresTruck && !truckOptions.some((t) => String(t.id) === truck))
         || !Number.isSafeInteger(planned) || planned < 1 || planned > 2147483647) {
       setError(issue ? "Select the truck, gang and work, and enter planned bags. Wagon loading also requires a wagon."
-        : "Select the wagon, gang and work, and enter planned bags. Direct loading also requires a truck.");
+        : "Select the wagon, gang and work, and enter allotted bags. Truck work also requires a truck.");
       return;
     }
     inFlight.current = true;
@@ -79,7 +74,7 @@ export function ReceiptWagonAssignment({ kind = "RECEIPT", operation, wagons, ga
       });
       if (!mounted.current) return;
       setBags("");
-      setNotice("Assignment saved in the Live Monitor. Record actual bags separately after the work.");
+      setNotice("Work allotted. Use Record work done in the gang work table when the gang finishes.");
       try { await onAssigned(); } catch { if (mounted.current) setError("Assignment saved. Reopen this operation to refresh the Live Monitor."); }
     } catch (err) {
       if (mounted.current) setError(err instanceof Error ? err.message : "Could not save the assignment.");
@@ -113,11 +108,11 @@ export function ReceiptWagonAssignment({ kind = "RECEIPT", operation, wagons, ga
             <option value="">{wagons.length ? "Select wagon" : "Add or import a wagon first"}</option>
             {wagons.map((w) => <option key={w.id} value={w.id}>{wagonLabel(w)}</option>)}
           </select></label>}
-        {!issue && requiresTruck && <label className="text-xs font-medium">Truck for direct loading<select className={field} value={truck} required onChange={(e) => setTruck(e.target.value)}>
+        {!issue && requiresTruck && <label className="text-xs font-medium">{workCode === "DIRECT_WAGON_TO_TRUCK" ? "Truck for direct loading" : "Truck for work"}<select className={field} value={truck} required onChange={(e) => setTruck(e.target.value)}>
           <option value="">{truckOptions.length ? "Select truck" : "No truck for this contractor"}</option>
           {truckOptions.map((t) => <option key={t.id} value={t.id}>{t.registration_number}</option>)}
         </select></label>}
-        <label className="text-xs font-medium">Planned bags<input className={field} type="number" inputMode="numeric" min="1" max="2147483647" step="1" required value={bags} onChange={(e) => setBags(e.target.value)} /></label>
+        <label className="text-xs font-medium">{issue ? "Planned bags" : "Allotted bags"}<input className={field} type="number" inputMode="numeric" min="1" max="2147483647" step="1" required value={bags} onChange={(e) => setBags(e.target.value)} /></label>
         <button type="submit" className="touch-btn bg-fci-700 text-white text-sm self-end">{busy ? "Assigning…" : issue ? "Assign Truck and Gang" : "Assign Gang"}</button>
       </fieldset>
       {!issue && selectedWagon && <p role="status" className="text-sm text-slate-600">
