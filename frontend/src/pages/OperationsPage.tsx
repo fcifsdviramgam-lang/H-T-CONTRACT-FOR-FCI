@@ -2,6 +2,7 @@ import { ReceiptWagonAssignment } from "../components/ReceiptWagonAssignment";
 import React, { useEffect, useRef, useState } from "react";
 import { Plus, Repeat, CheckCircle2, Activity } from "lucide-react";
 import { apiFetch } from "../services/api";
+import { operationContractProblem, selectableOperationContracts } from "../services/operationContracts";
 import { getLastQuickSelection, saveLastQuickSelection } from "../services/offlineQueue";
 import { AuthUser, Language, MasterBundle } from "../types";
 import { t } from "../i18n/translations";
@@ -23,9 +24,10 @@ interface OperationsPageProps {
   masters: MasterBundle;
   lang: Language;
   onOfflineQueued: () => void;
+  onRefreshMasters: () => Promise<void>;
 }
 
-export const OperationsPage: React.FC<OperationsPageProps> = ({ kind, user, masters, lang, onOfflineQueued }) => {
+export const OperationsPage: React.FC<OperationsPageProps> = ({ kind, user, masters, lang, onOfflineQueued, onRefreshMasters }) => {
   const [ops, setOps] = useState<any[]>([]);
   const [selectedOp, setSelectedOp] = useState<any | null>(null);
   const [wagons, setWagons] = useState<any[]>([]);
@@ -43,10 +45,38 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({ kind, user, mast
   const [contractId, setContractId] = useState("");
   const [operationDate, setOperationDate] = useState(() =>
     new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date()));
-  const eligibleContracts = masters.contracts.filter((c) => c.is_active !== false
-    && String(c.contractor_id) === contractorId
-    && (c.depot_id == null || String(c.depot_id) === depotId)
-    && operationDate >= c.commencement_date && operationDate <= c.expiry_date);
+  const [mastersLoading, setMastersLoading] = useState(false);
+  const [mastersError, setMastersError] = useState("");
+  const contractOptions = selectableOperationContracts(masters);
+  const selectedContract = contractOptions.find((c) => String(c.id) === contractId);
+  const contractProblem = selectedContract
+    ? operationContractProblem(selectedContract, depotId, contractorId, operationDate)
+    : contractId ? "This contract is no longer available. Select another contract or contact your administrator." : "";
+
+  const refreshContracts = React.useCallback(async () => {
+    setMastersLoading(true);
+    setMastersError("");
+    try {
+      await onRefreshMasters();
+    } catch {
+      setMastersError("Could not refresh contracts. Try Refresh contracts when you are online.");
+    } finally {
+      setMastersLoading(false);
+    }
+  }, [onRefreshMasters]);
+  useEffect(() => {
+    void refreshContracts();
+  }, [refreshContracts]);
+
+  const chooseContract = (id: string) => {
+    setContractId(id);
+    const contract = contractOptions.find((c) => String(c.id) === id);
+    if (!contract) return;
+    setContractorId(String(contract.contractor_id));
+    // Only fill a depot if the selected contract specifies one, or only one is available.
+    if (contract.depot_id != null) setDepotId(String(contract.depot_id));
+    else if (!depotId && masters.depots.length === 1) setDepotId(String(masters.depots[0].id));
+  };
 
   const [commodityId, setCommodityId] = useState("");
   const [rakeNumber, setRakeNumber] = useState("");
@@ -109,8 +139,8 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({ kind, user, mast
   const handleCreateOp = async (e: React.FormEvent) => {
     e.preventDefault();
     setErr("");
-    if (!eligibleContracts.some((c) => String(c.id) === contractId)) {
-      setErr("Select a valid contract for the chosen depot, contractor and operation date.");
+    if (!selectedContract || contractProblem) {
+      setErr(contractProblem || "Select a contract before creating the operation.");
       return;
     }
     const form = e.currentTarget as HTMLFormElement;
@@ -375,21 +405,35 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({ kind, user, mast
           <select value={subtype} onChange={(e) => setSubtype(e.target.value)} className="h-11 px-3 rounded-lg border border-slate-300 text-sm bg-white">
             {subtypes.map((s) => <option key={s} value={s}>{s.replace(/_/g, " ")}</option>)}
           </select>
-          <select required value={depotId} onChange={(e) => { setDepotId(e.target.value); setContractId(""); }} className="h-11 px-3 rounded-lg border border-slate-300 text-sm bg-white">
-            <option value="">Select Depot</option>
-            {masters.depots.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
-          </select>
-          <select required value={contractorId} onChange={(e) => { setContractorId(e.target.value); setContractId(""); }} className="h-11 px-3 rounded-lg border border-slate-300 text-sm bg-white">
-            <option value="">Select Contractor</option>
-            {masters.contractors.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-          </select>
-          <input aria-label="Operation date (IST)" type="date" required value={operationDate}
-            onChange={(e) => { setOperationDate(e.target.value); setContractId(""); }}
-            className="h-11 px-3 rounded-lg border border-slate-300 text-sm" />
-          <select aria-label="Contract" required value={contractId} onChange={(e) => setContractId(e.target.value)} className="h-11 px-3 rounded-lg border border-slate-300 text-sm bg-white">
-            <option value="">Select Contract</option>
-            {eligibleContracts.map((c) => <option key={c.id} value={c.id}>{c.contract_number}</option>)}
-          </select>
+          <label className="text-xs font-medium text-slate-700">Contract
+            <select aria-label="Contract" required value={selectedContract ? contractId : ""} onChange={(e) => chooseContract(e.target.value)} className={detailInput}>
+              <option value="">Select Contract</option>
+              {contractOptions.map((c) => {
+                const depot = masters.depots.find((d) => d.id === c.depot_id)?.name;
+                const contractor = masters.contractors.find((item) => item.id === c.contractor_id)?.name;
+                const outsideDates = operationDate && (operationDate < c.commencement_date || operationDate > c.expiry_date);
+                return <option key={c.id} value={c.id}>
+                  {`${c.contract_number} · ${contractor}${depot ? " · " + depot : ""}${outsideDates ? " (outside operation date)" : ""}`}
+                </option>;
+              })}
+            </select>
+          </label>
+          <label className="text-xs font-medium text-slate-700">Depot
+            <select required value={depotId} onChange={(e) => setDepotId(e.target.value)} className={detailInput}>
+              <option value="">Select Depot</option>
+              {masters.depots.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+            </select>
+          </label>
+          <label className="text-xs font-medium text-slate-700">Contractor
+            <select required value={contractorId} onChange={(e) => setContractorId(e.target.value)} className={detailInput}>
+              <option value="">Select Contractor</option>
+              {masters.contractors.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+            </select>
+          </label>
+          <label className="text-xs font-medium text-slate-700">Operation date (IST)
+            <input aria-label="Operation date (IST)" type="date" required value={operationDate}
+              onChange={(e) => setOperationDate(e.target.value)} className={detailInput} />
+          </label>
           <select required value={commodityId} onChange={(e) => setCommodityId(e.target.value)} className="h-11 px-3 rounded-lg border border-slate-300 text-sm bg-white">
             <option value="">Select Commodity</option>
             {masters.commodities.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
@@ -397,13 +441,18 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({ kind, user, mast
           <input value={rakeNumber} onChange={(e) => setRakeNumber(e.target.value)} placeholder="Rake No (optional)" className="h-11 px-3 rounded-lg border border-slate-300 text-sm" />
           <input type="number" inputMode="numeric" min="0" value={expectedBags} onChange={(e) => setExpectedBags(e.target.value)} placeholder="Expected Bags" className="h-11 px-3 rounded-lg border border-slate-300 text-sm" />
           <button type="submit" className="touch-btn bg-fci-700 hover:bg-fci-800 text-white text-sm">Create Operation</button>
-          {depotId && contractorId && operationDate && !eligibleContracts.length && (
-            <p role="status" className="sm:col-span-2 lg:col-span-4 text-xs text-amber-800">
-              No active contract matches this depot, contractor and date. {user.role === "ADMIN"
-                ? "Open Masters → Add Contract and enter the awarded work order dates."
-                : "Ask the administrator to add or check the contract in Masters."}
-            </p>
-          )}
+          <div className="sm:col-span-2 lg:col-span-4 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+            <button type="button" disabled={mastersLoading} onClick={refreshContracts} className="min-h-10 font-semibold text-fci-700 underline disabled:opacity-60">
+              {mastersLoading ? "Refreshing contracts…" : "Refresh contracts"}
+            </button>
+            {mastersError && <p role="alert" className="text-red-700">{mastersError}</p>}
+            {contractProblem ? <p role="status" className="text-amber-800">{contractProblem}</p>
+              : !mastersLoading && !mastersError && !contractOptions.length ? (
+                <p role="status" className="text-amber-800">{user.role === "ADMIN"
+                  ? "No contracts with an active contractor and depot. Check Settings & Masters."
+                  : "No active contracts are available for your assigned depots. Ask your administrator."}</p>
+              ) : !contractId && <p className="text-slate-600">Choose a contract to fill its contractor and depot.</p>}
+          </div>
         </div>
         <details className="border-t border-slate-200 pt-3">
           <summary className="cursor-pointer text-sm font-semibold">Additional operation and railway details</summary>
