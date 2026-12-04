@@ -49,6 +49,24 @@ async function upload() {
 }
 
 describe("receipt dispatch sheet", () => {
+  it("shows the FCI source sheet, net weight basis and made-up bag breakdown", async () => {
+    const normal = api.getMockImplementation()!;
+    api.mockImplementation(async (path, options) => path === "/api/v1/operations/dispatch-sheet/preview" ? {
+      ...preview, total_bags: 2558, total_weight_mt: "125.51810", source_sheet: "Wagon Statement",
+      source_format: "FCI consolidated wagon statement", weight_basis: "Net weight", source_weight_unit: "quintals",
+      original_bags: 2555, made_up_bags: 3, uses_saved_formula_values: true,
+      rows: [{ row: 16, status: "ready", wagon_number: "QA 00101", expected_bags: 1284,
+        original_bags: 1281, made_up_bags: 3, expected_weight_mt: "62.75702" }],
+    } : normal(path, options));
+    receiptPage();
+    await upload();
+    expect(screen.getByText(/Source: Wagon Statement/).textContent).toContain("Net weight (quintals converted to MT)");
+    expect(screen.getByText("2555 original bags + 3 made-up bags.")).toBeTruthy();
+    expect(screen.getByText("1281 original + 3 made-up")).toBeTruthy();
+    expect(screen.getByText(/Using the workbook’s saved calculated values/)).toBeTruthy();
+    expect((screen.getByLabelText("Expected bags") as HTMLInputElement).value).toBe("2558");
+  });
+
   it("previews before creation, submits one multipart request and loads the imported wagon for assignment", async () => {
     receiptPage();
     await upload();

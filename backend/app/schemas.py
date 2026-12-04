@@ -164,7 +164,7 @@ class OperationCreate(BaseModel):
     planned_wagons: int = Field(default=0, ge=0, le=2147483647)
     planned_trucks: int = Field(default=0, ge=0, le=2147483647)
     expected_bags: int = Field(default=0, ge=0, le=2147483647)
-    expected_weight_mt: Decimal = Field(default=Decimal("0.0000"), ge=0, max_digits=14, decimal_places=4)
+    expected_weight_mt: Decimal = Field(default=Decimal("0.00000"), ge=0, max_digits=15, decimal_places=5)
     remarks: Optional[str] = Field(default=None, max_length=2500)
     idempotency_key: Optional[str] = None
 

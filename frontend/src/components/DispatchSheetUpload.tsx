@@ -3,8 +3,10 @@ import { apiFetch, downloadFile } from "../services/api";
 
 export type DispatchPreview = {
   ready: number; invalid: number; total_bags: number; total_weight_mt: string;
+  source_sheet?: string; source_format?: string; weight_basis?: string; source_weight_unit?: string;
+  original_bags?: number; made_up_bags?: number; uses_saved_formula_values?: boolean;
   rows: Array<{ row: number; status: "ready" | "invalid"; wagon_number?: string;
-    expected_bags?: number; expected_weight_mt?: string; detail?: string }>;
+    expected_bags?: number; expected_weight_mt?: string; original_bags?: number; made_up_bags?: number; detail?: string }>;
 };
 export type DispatchSheet = { file: File; preview: DispatchPreview | null };
 
@@ -36,7 +38,8 @@ export function DispatchSheetUpload({ value, onChange, disabled }: {
         onClick={() => void downloadFile("/api/v1/operations/dispatch-sheet/template", "fci-dispatch-sheet.xlsx")
           .catch((err) => setError(err instanceof Error ? err.message : "Download failed."))}>Download dispatch template</button>
     </div>
-    <p className="text-sm text-slate-600">Upload Excel (.xlsx), up to 500 wagons and 1 MB. Include Wagon Number, Bags and Weight MT (or Weight KG). Wagon Type and Remarks are optional. Use the first sheet and paste formula results as values.</p>
+    <p className="text-sm text-slate-600">Upload Excel (.xlsx), up to 500 wagons and 1 MB. FCI dispatch workbooks with a cover letter, consolidated wagon statement and ICCS reports are detected automatically. The wagon statement supplies original plus made-up bags and net weight, converted to MT.</p>
+    <p className="text-xs text-slate-600">For a simple sheet, use Wagon Number, Bags and Weight MT (or Weight KG) in the first tab. Paste formula results as values in simple sheets. For FCI statements, recalculate and save the original workbook in Excel before uploading.</p>
     <label className="block text-sm">Dispatch sheet
       <input ref={fileInput} type="file" accept=".xlsx" disabled={busy || disabled} className="block max-w-full" onChange={(e) => {
         const file = e.target.files?.[0];
@@ -54,12 +57,17 @@ export function DispatchSheetUpload({ value, onChange, disabled }: {
     </div>}
     {value?.preview && <div className="space-y-2">
       <p role="status" className="text-sm font-medium">{value.preview.ready} ready wagons · {value.preview.total_bags} bags · {value.preview.total_weight_mt} MT · {value.preview.invalid} invalid rows</p>
+      {value.preview.source_sheet && <p className="text-sm text-slate-600">Source: {value.preview.source_sheet} · {value.preview.source_format}
+        {value.preview.weight_basis && ` · ${value.preview.weight_basis} (${value.preview.source_weight_unit} converted to MT)`}
+      </p>}
+      {value.preview.original_bags != null && <p className="text-sm text-slate-600">{value.preview.original_bags} original bags + {value.preview.made_up_bags ?? 0} made-up bags.</p>}
+      {value.preview.uses_saved_formula_values && <p className="text-xs text-slate-600">Using the workbook’s saved calculated values. Check the preview against the dispatch documents before creating the receipt.</p>}
       <div className="max-h-64 overflow-auto">
         <table className="w-full text-sm text-left border-collapse" aria-label="Dispatch sheet preview">
-          <thead><tr><th className="p-2 border">Row</th><th className="p-2 border">Wagon</th><th className="p-2 border">Bags</th><th className="p-2 border">Weight (MT)</th><th className="p-2 border">Status</th></tr></thead>
+          <thead><tr><th className="p-2 border">Row</th><th className="p-2 border">Wagon</th><th className="p-2 border">Bags (including made-up)</th><th className="p-2 border">Weight (MT)</th><th className="p-2 border">Status</th></tr></thead>
           <tbody>{value.preview.rows.map((row) => <tr key={row.row}>
             <td className="p-2 border">{row.row}</td><td className="p-2 border">{row.wagon_number || "—"}</td>
-            <td className="p-2 border">{row.expected_bags ?? "—"}</td><td className="p-2 border">{row.expected_weight_mt ?? "—"}</td>
+            <td className="p-2 border">{row.expected_bags ?? "—"}{row.made_up_bags != null && <span className="block text-xs text-slate-500">{row.original_bags} original + {row.made_up_bags} made-up</span>}</td><td className="p-2 border">{row.expected_weight_mt ?? "—"}</td>
             <td className="p-2 border">{row.detail || row.status}</td>
           </tr>)}</tbody>
         </table>

@@ -269,7 +269,7 @@ class Operation(Base):
     planned_wagons = Column(Integer, default=0, nullable=False)
     planned_trucks = Column(Integer, default=0, nullable=False)
     expected_bags = Column(Integer, default=0, nullable=False)
-    expected_weight_mt = Column(Numeric(14, 4), default=Decimal("0.0000"), nullable=False)
+    expected_weight_mt = Column(Numeric(15, 5), default=Decimal("0.00000"), nullable=False)
     actual_physical_bags = Column(Integer, default=0, nullable=False)
     actual_physical_weight_mt = Column(Numeric(14, 4), default=Decimal("0.0000"), nullable=False)
     status = Column(String(30), default="IN_PROGRESS", nullable=False, index=True)
@@ -327,7 +327,7 @@ class RailwayWagon(Base):
     wagon_type = Column(String(40), nullable=True)  # BCN, BCNHL, BCNA, etc.
     commodity_id = Column(Integer, ForeignKey("commodities.id"), nullable=False)
     expected_bags = Column(Integer, default=0, nullable=False)
-    expected_weight_mt = Column(Numeric(14, 4), default=Decimal("0.0000"), nullable=False)
+    expected_weight_mt = Column(Numeric(15, 5), default=Decimal("0.00000"), nullable=False)
     actual_bags = Column(Integer, default=0, nullable=False)
     actual_weight_mt = Column(Numeric(14, 4), default=Decimal("0.0000"), nullable=False)
     damaged_bags = Column(Integer, default=0, nullable=False)
