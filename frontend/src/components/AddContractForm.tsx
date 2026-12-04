@@ -40,7 +40,7 @@ export function AddContractForm({ masters, onSaved }: { masters: MasterBundle; o
       });
       setForm(blank);
       setNotice(`Saved ${saved.contract_number}. Open Receipt or Issue Operation and choose it from the Contract list.`);
-      try { await onSaved(); } catch { setProblem("Contract saved. Use Refresh contracts in Receipt or Issue Operation if it is not listed."); }
+      try { await onSaved(); } catch { setProblem("Contract saved. Use Refresh master data in Receipt or Issue Operation if it is not listed."); }
     } catch (error) {
       setProblem(error instanceof Error ? error.message : "Could not save the contract.");
     } finally {

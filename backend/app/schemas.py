@@ -60,7 +60,11 @@ class RailwaySidingCreate(BaseModel):
     code: str
     name: str
     station_name: str
-    depot_id: Optional[int] = None
+    depot_id: int
+
+
+class RailwaySidingDepotUpdate(BaseModel):
+    depot_id: int
 
 
 class GodownCreate(BaseModel):

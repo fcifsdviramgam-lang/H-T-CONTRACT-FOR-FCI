@@ -52,7 +52,7 @@ export interface DashboardSummary {
 
 export interface MasterBundle {
   depots: Array<{ id: number; code: string; name: string; district?: string; state?: string }>;
-  sidings: Array<{ id: number; code: string; name: string; station_name: string; depot_id?: number }>;
+  sidings: Array<{ id: number; code: string; name: string; station_name: string; depot_id?: number | null }>;
   godowns: Array<{ id: number; depot_id: number; godown_number: string; capacity_mt?: string }>;
   commodities: Array<{ id: number; code: string; name: string; default_bag_weight_kg: string }>;
   contractors: Array<{ id: number; code: string; name: string; gstin?: string }>;

@@ -357,12 +357,15 @@ export const AuditTrailPage: React.FC = () => {
   );
 };
 
-export const SettingsPage: React.FC<{ masters: MasterBundle; onRefreshMasters: () => void }> = ({ masters, onRefreshMasters }) => {
+export const SettingsPage: React.FC<{ masters: MasterBundle; onRefreshMasters: () => Promise<void> }> = ({ masters, onRefreshMasters }) => {
   const [depotCode, setDepotCode] = useState("");
   const [depotName, setDepotName] = useState("");
   const [sidingCode, setSidingCode] = useState("");
   const [sidingName, setSidingName] = useState("");
   const [stationName, setStationName] = useState("");
+  const [sidingDepotId, setSidingDepotId] = useState("");
+  const [existingSidingId, setExistingSidingId] = useState("");
+  const [existingSidingDepotId, setExistingSidingDepotId] = useState("");
   const [godownDepotId, setGodownDepotId] = useState("");
   const [godownNo, setGodownNo] = useState("");
   const [ctrCode, setCtrCode] = useState("");
@@ -374,10 +377,15 @@ export const SettingsPage: React.FC<{ masters: MasterBundle; onRefreshMasters: (
 
   const run = async (fn: () => Promise<void>, okMsg: string) => {
     setErr("");
+    setMsg("");
     try {
       await fn();
       setMsg(okMsg);
-      onRefreshMasters();
+      try {
+        await onRefreshMasters();
+      } catch {
+        setErr("Saved, but the Master lists could not refresh. Use Refresh master data before adding another entry.");
+      }
     } catch (e: any) {
       setErr(e.message);
     }
@@ -385,6 +393,11 @@ export const SettingsPage: React.FC<{ masters: MasterBundle; onRefreshMasters: (
 
   return (
     <div className="space-y-5">
+      <button type="button" onClick={async () => {
+        setErr("");
+        try { await onRefreshMasters(); }
+        catch { setErr("Could not refresh Master data. Check your connection and try again."); }
+      }} className="touch-btn bg-white border text-fci-700 text-sm">Refresh master data</button>
       {msg && <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-sm text-emerald-800">{msg}</div>}
       {err && <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-sm text-red-700">{err}</div>}
       <AddContractForm masters={masters} onSaved={onRefreshMasters} />
@@ -396,8 +409,12 @@ export const SettingsPage: React.FC<{ masters: MasterBundle; onRefreshMasters: (
           <button type="submit" className="touch-btn w-full bg-fci-700 text-white text-sm">Save Depot</button>
         </form>
 
-        <form onSubmit={(e) => { e.preventDefault(); run(async () => { await apiFetch("/api/v1/masters/sidings", { method: "POST", body: JSON.stringify({ code: sidingCode, name: sidingName, station_name: stationName }) }); setSidingCode(""); setSidingName(""); setStationName(""); }, "Railway siding added."); }} className="bg-white rounded-xl border border-slate-200 p-4 space-y-2">
+        <form onSubmit={(e) => { e.preventDefault(); run(async () => { await apiFetch("/api/v1/masters/sidings", { method: "POST", body: JSON.stringify({ code: sidingCode, name: sidingName, station_name: stationName, depot_id: Number(sidingDepotId) }) }); setSidingCode(""); setSidingName(""); setStationName(""); }, "Railway siding added. Select its depot in Receipt to see it."); }} className="bg-white rounded-xl border border-slate-200 p-4 space-y-2">
           <h4 className="text-sm font-bold">Add Railway Siding ({masters.sidings.length})</h4>
+          <select aria-label="Railway siding depot" required value={sidingDepotId} onChange={(e) => setSidingDepotId(e.target.value)} className="w-full h-10 px-3 rounded-lg border text-sm bg-white">
+            <option value="">Select Depot</option>
+            {masters.depots.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+          </select>
           <input required value={sidingCode} onChange={(e) => setSidingCode(e.target.value)} placeholder="Siding Code" className="w-full h-10 px-3 rounded-lg border text-sm" />
           <input required value={sidingName} onChange={(e) => setSidingName(e.target.value)} placeholder="Goods Shed / Siding Name" className="w-full h-10 px-3 rounded-lg border text-sm" />
           <input required value={stationName} onChange={(e) => setStationName(e.target.value)} placeholder="Railway Station Name" className="w-full h-10 px-3 rounded-lg border text-sm" />
@@ -428,6 +445,27 @@ export const SettingsPage: React.FC<{ masters: MasterBundle; onRefreshMasters: (
           <button type="submit" className="touch-btn w-full bg-fci-700 text-white text-sm">Save Commodity</button>
         </form>
       </div>
+      {masters.sidings.some((s) => s.depot_id == null) && <form onSubmit={(e) => {
+        e.preventDefault();
+        run(async () => {
+          await apiFetch(`/api/v1/masters/sidings/${existingSidingId}/depot`, {
+            method: "PATCH", body: JSON.stringify({ depot_id: Number(existingSidingDepotId) }),
+          });
+          setExistingSidingId("");
+        }, "Railway siding linked. Select its depot in Receipt to see it.");
+      }} className="bg-white rounded-xl border border-amber-200 p-4 space-y-2">
+        <h4 className="text-sm font-bold">Link existing railway siding to a depot</h4>
+        <p className="text-sm text-slate-600">Sidings previously saved without a depot do not appear in Receipt. Select the correct depot to make them available.</p>
+        <select aria-label="Unlinked railway siding" required value={existingSidingId} onChange={(e) => setExistingSidingId(e.target.value)} className="w-full h-10 px-3 rounded-lg border text-sm bg-white">
+          <option value="">Select Railway Siding</option>
+          {masters.sidings.filter((s) => s.depot_id == null).map((s) => <option key={s.id} value={s.id}>{s.name} · {s.station_name}</option>)}
+        </select>
+        <select aria-label="Existing siding depot" required value={existingSidingDepotId} onChange={(e) => setExistingSidingDepotId(e.target.value)} className="w-full h-10 px-3 rounded-lg border text-sm bg-white">
+          <option value="">Select Depot</option>
+          {masters.depots.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+        </select>
+        <button type="submit" className="touch-btn bg-fci-700 text-white text-sm">Link Siding</button>
+      </form>}
     </div>
   );
 };

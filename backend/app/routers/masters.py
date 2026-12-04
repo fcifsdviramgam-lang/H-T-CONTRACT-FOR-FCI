@@ -5,6 +5,7 @@ from app.models import Depot, RailwaySiding, Godown, Commodity, Contractor, Hand
 from app.schemas import (
     DepotCreate,
     RailwaySidingCreate,
+    RailwaySidingDepotUpdate,
     GodownCreate,
     CommodityCreate,
     ContractorCreate,
@@ -58,6 +59,9 @@ def list_sidings(current_user: User = Depends(get_current_user), db: Session = D
 
 @router.post("/sidings", status_code=201)
 def create_siding(payload: RailwaySidingCreate, request: Request, admin: User = Depends(require_admin), db: Session = Depends(get_db)):
+    depot = db.get(Depot, payload.depot_id)
+    if not depot or not depot.is_active:
+        raise HTTPException(400, "Select an active depot for this railway siding.")
     if db.query(RailwaySiding).filter(RailwaySiding.code == payload.code.strip().upper()).first():
         raise HTTPException(status_code=409, detail="Siding code already exists.")
     s = RailwaySiding(code=payload.code.strip().upper(), name=payload.name.strip(), station_name=payload.station_name.strip(), depot_id=payload.depot_id)
@@ -65,7 +69,25 @@ def create_siding(payload: RailwaySidingCreate, request: Request, admin: User = 
     db.flush()
     write_audit_log(db, user=admin, action="SIDING_CREATED", entity_type="RAILWAY_SIDING", entity_id=s.id, updated_value=payload.model_dump(), ip_address=get_client_ip(request))
     db.commit()
-    return {"id": s.id, "code": s.code, "name": s.name, "station_name": s.station_name}
+    return {"id": s.id, "code": s.code, "name": s.name, "station_name": s.station_name, "depot_id": s.depot_id}
+
+
+@router.patch("/sidings/{siding_id}/depot")
+def link_siding_depot(siding_id: int, payload: RailwaySidingDepotUpdate, request: Request,
+                      admin: User = Depends(require_admin), db: Session = Depends(get_db)):
+    siding = db.get(RailwaySiding, siding_id)
+    if not siding or not siding.is_active:
+        raise HTTPException(404, "Active railway siding not found.")
+    if siding.depot_id is not None and siding.depot_id != payload.depot_id:
+        raise HTTPException(409, "This siding is already linked to a depot.")
+    depot = db.get(Depot, payload.depot_id)
+    if not depot or not depot.is_active:
+        raise HTTPException(400, "Select an active depot for this railway siding.")
+    siding.depot_id = depot.id
+    write_audit_log(db, user=admin, action="SIDING_DEPOT_LINKED", entity_type="RAILWAY_SIDING",
+                    entity_id=siding.id, updated_value={"depot_id": depot.id}, ip_address=get_client_ip(request))
+    db.commit()
+    return {"id": siding.id, "depot_id": siding.depot_id}
 
 
 @router.get("/godowns")
