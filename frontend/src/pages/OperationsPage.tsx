@@ -59,7 +59,7 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({ kind, user, mast
     try {
       await onRefreshMasters();
     } catch {
-      setMastersError("Could not refresh contracts. Try Refresh contracts when you are online.");
+      setMastersError("Could not refresh Master data. Check your connection and try Refresh master data.");
     } finally {
       setMastersLoading(false);
     }
@@ -443,7 +443,7 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({ kind, user, mast
           <button type="submit" className="touch-btn bg-fci-700 hover:bg-fci-800 text-white text-sm">Create Operation</button>
           <div className="sm:col-span-2 lg:col-span-4 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
             <button type="button" disabled={mastersLoading} onClick={refreshContracts} className="min-h-10 font-semibold text-fci-700 underline disabled:opacity-60">
-              {mastersLoading ? "Refreshing contracts…" : "Refresh contracts"}
+              {mastersLoading ? "Refreshing master data…" : "Refresh master data"}
             </button>
             {mastersError && <p role="alert" className="text-red-700">{mastersError}</p>}
             {contractProblem ? <p role="status" className="text-amber-800">{contractProblem}</p>
@@ -461,7 +461,13 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({ kind, user, mast
               <option value="">Select if applicable</option>
               {masters.sidings.filter((s) => String(s.depot_id) === depotId)
                 .map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-            </select></label>
+            </select>
+              {!depotId ? <p className="mt-1 text-slate-600">Select a depot to see its railway sidings.</p>
+                : !masters.sidings.some((s) => String(s.depot_id) === depotId) && <p className="mt-1 text-amber-800">
+                  {user.role === "ADMIN" ? "No railway sidings linked to this depot. Add or link one in Settings & Masters."
+                    : "No railway sidings linked to this depot. Ask your administrator to link one in Masters."}
+                </p>}
+            </label>
             <label>Commodity variety<input className={detailInput} name="variety" maxLength={80} /></label>
             <label>Crop year<input className={detailInput} name="crop_year" maxLength={20} placeholder="Example: 2026–27" /></label>
             <label>Expected weight (MT)<input className={detailInput} name="expected_weight_mt" type="number" inputMode="decimal" min="0" max="9999999999.9999" step="0.0001" /></label>
