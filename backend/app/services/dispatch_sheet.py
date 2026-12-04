@@ -189,7 +189,7 @@ ALIASES = {
 }
 
 
-def read_dispatch_sheet(content: bytes, filename: str):
+def read_dispatch_sheet(content: bytes, filename: str, *, skip_duplicates=False):
     if not filename.lower().endswith(".xlsx") or len(content) > UPLOAD_LIMIT:
         raise HTTPException(400, "Upload a .xlsx dispatch sheet no larger than 1 MB.")
     book = cached = None
@@ -255,6 +255,10 @@ def read_dispatch_sheet(content: bytes, filename: str):
                         raise ValueError("Weight KG must be numeric.")
                 values = wagon_values(data["wagon_number"], data.get("wagon_type"), data["expected_bags"], weight, data.get("remarks"))
                 if values["wagon_number"] in numbers:
+                    if skip_duplicates:
+                        report.append(dict(row=row_number, status="duplicate", wagon_number=values["wagon_number"],
+                                           detail="Duplicate wagon; existing records are unchanged."))
+                        continue
                     raise ValueError(f"Duplicate wagon {values['wagon_number']}. Include each wagon once.")
                 numbers.add(values["wagon_number"])
                 accepted.append(values)
