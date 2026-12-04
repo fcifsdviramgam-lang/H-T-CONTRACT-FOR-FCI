@@ -1,4 +1,5 @@
 from datetime import date
+from decimal import Decimal
 from io import BytesIO
 from openpyxl import Workbook, load_workbook
 
@@ -69,7 +70,7 @@ def test_wagon_preview_is_read_only_and_import_is_safe(client, db_session, seede
     wagon = db_session.query(RailwayWagon).filter_by(wagon_number="00123456789").one()
     assert wagon.operation_id == op_id and wagon.rake_id
     assert wagon.expected_bags == 120 and wagon.balance_bags == 120 and wagon.actual_bags == 0
-    assert str(wagon.expected_weight_mt) == "6.6667"
+    assert wagon.expected_weight_mt == Decimal("6.6667")
     other = db_session.query(RailwayWagon).filter_by(wagon_number="W-02").one()
     assert other.expected_bags == 130
     assert db_session.query(AuditLog).filter_by(action="WAGON_EXCEL_IMPORTED").count() == 2

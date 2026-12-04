@@ -500,7 +500,7 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({ kind, user, mast
             <label>Commodity variety<input className={detailInput} name="variety" maxLength={80} /></label>
             <label>Crop year<input className={detailInput} name="crop_year" maxLength={20} placeholder="Example: 2026–27" /></label>
             <label>Expected weight (MT){dispatchSheet ? <output className="block p-2">{dispatchSheet.preview?.total_weight_mt ?? "Preview dispatch sheet"}</output>
-              : <input className={detailInput} name="expected_weight_mt" type="number" inputMode="decimal" min="0" max="9999999999.9999" step="0.0001" />}</label>
+              : <input className={detailInput} name="expected_weight_mt" type="number" inputMode="decimal" min="0" max="9999999999.9999" step="0.00001" />}</label>
             {kind === "RECEIPT" ? <>
               <label>Consignor<input className={detailInput} name="consignor" maxLength={150} /></label>
               <label>Consignee<input className={detailInput} name="consignee" maxLength={150} /></label>
