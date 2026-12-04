@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { apiFetch, getToken, setToken, syncOfflineQueue } from "./services/api";
 import { getOfflineQueue } from "./services/offlineQueue";
 import { AuthUser, Language, MasterBundle } from "./types";
@@ -31,18 +31,24 @@ export default function App() {
   const [newPwd, setNewPwd] = useState("");
   const [pwdErr, setPwdErr] = useState("");
 
-  const loadMasters = async () => {
+  const mastersRequest = useRef(0);
+  const loadMasters = useCallback(async () => {
+    const request = ++mastersRequest.current;
+    const token = getToken();
+    const fresh = { cache: "no-store" } as const;
     const [depots, sidings, godowns, commodities, contractors, contracts, activityTypes] = await Promise.all([
-      apiFetch<any[]>("/api/v1/masters/depots"),
-      apiFetch<any[]>("/api/v1/masters/sidings"),
-      apiFetch<any[]>("/api/v1/masters/godowns"),
-      apiFetch<any[]>("/api/v1/masters/commodities"),
-      apiFetch<any[]>("/api/v1/masters/contractors"),
-      apiFetch<any[]>("/api/v1/contracts"),
-      apiFetch<any[]>("/api/v1/masters/activity-types"),
+      apiFetch<any[]>("/api/v1/masters/depots", fresh),
+      apiFetch<any[]>("/api/v1/masters/sidings", fresh),
+      apiFetch<any[]>("/api/v1/masters/godowns", fresh),
+      apiFetch<any[]>("/api/v1/masters/commodities", fresh),
+      apiFetch<any[]>("/api/v1/masters/contractors", fresh),
+      apiFetch<any[]>("/api/v1/contracts", fresh),
+      apiFetch<any[]>("/api/v1/masters/activity-types", fresh),
     ]);
-    setMasters({ depots, sidings, godowns, commodities, contractors, contracts, activityTypes });
-  };
+    if (request === mastersRequest.current && token && getToken() === token) {
+      setMasters({ depots, sidings, godowns, commodities, contractors, contracts, activityTypes });
+    }
+  }, []);
 
   useEffect(() => {
     if (!getToken()) {
@@ -66,6 +72,7 @@ export default function App() {
   const handleLogout = () => {
     setToken(null);
     setUser(null);
+    setMasters(EMPTY_MASTERS);
     setActiveTab("dashboard");
   };
 
@@ -131,10 +138,10 @@ export default function App() {
     >
       {activeTab === "dashboard" && <DashboardPage user={user} masters={masters} lang={lang} />}
       {activeTab === "receipt" && (
-        <OperationsPage kind="RECEIPT" user={user} masters={masters} lang={lang} onOfflineQueued={() => setOfflineCount(getOfflineQueue().length)} />
+        <OperationsPage key="RECEIPT" onRefreshMasters={loadMasters} kind="RECEIPT" user={user} masters={masters} lang={lang} onOfflineQueued={() => setOfflineCount(getOfflineQueue().length)} />
       )}
       {activeTab === "issue" && (
-        <OperationsPage kind="ISSUE" user={user} masters={masters} lang={lang} onOfflineQueued={() => setOfflineCount(getOfflineQueue().length)} />
+        <OperationsPage key="ISSUE" onRefreshMasters={loadMasters} kind="ISSUE" user={user} masters={masters} lang={lang} onOfflineQueued={() => setOfflineCount(getOfflineQueue().length)} />
       )}
       {activeTab === "labour" && <LabourManagementPage masters={masters} />}
       {activeTab === "truck" && <TruckManagementPage masters={masters} canImport={user.role === "ADMIN"} />}
