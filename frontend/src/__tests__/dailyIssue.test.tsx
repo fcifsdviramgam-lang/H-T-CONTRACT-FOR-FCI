@@ -17,7 +17,7 @@ const masters: MasterBundle = {
   contractors: [{ id: 2, code: "C2", name: "Daily contractor" }],
   commodities: [{ id: 3, code: "WHT", name: "Wheat", default_bag_weight_kg: "50" }],
   contracts: [{ id: 4, contract_number: "FCI-DAILY", depot_id: 1, contractor_id: 2, contract_type: "HTC",
-    commencement_date: "2000-01-01", expiry_date: "2099-12-31", default_gst_percent: "0", default_tds_percent: "0", rounding_rule: "NEAREST_PAISA" }], activityTypes: [],
+    commencement_date: "2000-01-01", expiry_date: "2099-12-31", default_gst_percent: "0", default_tds_percent: "0", rounding_rule: "NEAREST_PAISA" }], activityTypes: [{ id: 8, code: "GODOWN_TO_TRUCK_LOADING", name: "Truck loading", category: "ISSUE", is_composite: false }],
 };
 const user: AuthUser = { id: 1, username: "field", full_name: "Field", role: "FIELD_USER", role_name: "Field", status: "ACTIVE",
   must_change_password: false, module_permissions: ["issue", "receipt"], preferred_language: "en", locations: [] };
@@ -26,16 +26,17 @@ const originalIssue = { id: 10, operation_number: "ISS-DAILY-10", operation_date
   is_locked: false, status: "DRAFT", reused: false };
 let issue = { ...originalIssue };
 let opened = false;
+let allotments: Array<{ id: number; gang_code: string; truck_number: string; wagon_number: string; handling_activity: string; activity_code: string; planned_bags: number; actual_bags: number; status: string }> = [];
 let loads: Array<{ id: number; transaction_code: string; actual_bags: number; gang_id: number; truck_id: number;
   gang_code: string; truck_number: string; activity_code: string; approval_status: string }> = [];
 beforeEach(() => {
-  issue = { ...originalIssue }; opened = false; loads = []; api.mockReset(); localStorage.clear();
+  issue = { ...originalIssue }; opened = false; loads = []; allotments = []; api.mockReset(); localStorage.clear();
   api.mockImplementation(async (path, options) => {
     if (path === "/api/v1/auth/me") return user;
     const routes: Record<string, unknown> = {
       "/api/v1/masters/depots": masters.depots, "/api/v1/masters/sidings": [], "/api/v1/masters/godowns": [],
       "/api/v1/masters/commodities": masters.commodities, "/api/v1/masters/contractors": masters.contractors,
-      "/api/v1/contracts": masters.contracts, "/api/v1/masters/activity-types": [],
+      "/api/v1/contracts": masters.contracts, "/api/v1/masters/activity-types": masters.activityTypes,
       "/api/v1/labour/gangs": [
         { id: 6, gang_code: "G6", gang_name: "Daily gang", contractor_id: 2, assigned_depot_id: 1, availability_status: "AVAILABLE" },
         { id: 66, gang_code: "OTHER", gang_name: "Other contractor gang", contractor_id: 99, assigned_depot_id: 1, availability_status: "AVAILABLE" }],
@@ -48,12 +49,21 @@ beforeEach(() => {
     if (path.startsWith("/api/v1/operations?operation_kind=ISSUE")) return opened && path.includes(`operation_date=${day}`) ? [issue] : [];
     if (path === "/api/v1/operations/10") return { ...issue, actual_physical_bags: loads.reduce((sum, row) => sum + row.actual_bags, 0) };
     if (path === "/api/v1/operations/10/transactions") return [...loads];
-    if (path === "/api/v1/operations/10/issue-loads") {
+    if (path === "/api/v1/operations/10/live-monitor") return [...allotments];
+    if (path === "/api/v1/operations/10/issue-truck-assignments") {
       const body = JSON.parse(String(options?.body));
-      loads.push({ id: loads.length + 1, transaction_code: "HTX-DAILY-1", actual_bags: body.bags_loaded,
-        gang_id: body.gang_id, truck_id: body.truck_id, gang_code: "G6", truck_number: "GJ00DL0001",
+      allotments.push({ id: 20, gang_code: "G6", truck_number: "GJ00DL0001", wagon_number: "-",
+        handling_activity: "Truck loading", activity_code: "GODOWN_TO_TRUCK_LOADING", planned_bags: body.planned_bags,
+        actual_bags: 0, status: "IN_PROGRESS" });
+      return { created_assignment_ids: [20] };
+    }
+    if (path === "/api/v1/operations/allocations/20/issue-work") {
+      const body = JSON.parse(String(options?.body));
+      allotments = allotments.map((row) => ({ ...row, actual_bags: body.actual_bags, status: "COMPLETED" }));
+      loads.push({ id: loads.length + 1, transaction_code: "HTX-DAILY-1", actual_bags: body.actual_bags,
+        gang_id: 6, truck_id: 7, gang_code: "G6", truck_number: "GJ00DL0001",
         activity_code: "GODOWN_TO_TRUCK_LOADING", approval_status: "SUBMITTED" });
-      return { bags_loaded: body.bags_loaded };
+      return { actual_bags: body.actual_bags };
     }
     return [];
   });
@@ -64,16 +74,23 @@ async function openDaily() {
   fireEvent.change(screen.getByLabelText("Daily issue contract"), { target: { value: "4" } });
   fireEvent.change(screen.getByLabelText("Commodity"), { target: { value: "3" } });
   fireEvent.click(screen.getByRole("button", { name: "Create / Open Daily Issue" }));
-  await screen.findByRole("form", { name: "Record issue loading" });
+  await screen.findByRole("form", { name: "Allot issue gang and truck" });
 }
-function fillLoad() {
+function fillAllotment() {
   fireEvent.change(screen.getByLabelText("Gang"), { target: { value: "6" } });
   fireEvent.change(screen.getByLabelText("Truck"), { target: { value: "7" } });
-  fireEvent.change(screen.getByLabelText("Bags loaded"), { target: { value: "120" } });
+  fireEvent.change(screen.getByLabelText("Allotted bags"), { target: { value: "120" } });
+}
+
+async function allotAndOpenActual() {
+  fillAllotment();
+  fireEvent.click(screen.getByRole("button", { name: "Allot Gang and Truck" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Record actual loading" }));
+  await screen.findByRole("form", { name: "Record issue loading" });
 }
 
 describe("daily Issue screen", () => {
-  it("uses the new screen from actual app navigation and saves actual loaded bags without uploads", async () => {
+  it("allots gang, truck and planned bags, then records actual loading through app navigation", async () => {
     opened = true;
     render(<App />);
     fireEvent.click((await screen.findAllByRole("button", { name: "Issue Operation" }))[0]);
@@ -82,48 +99,58 @@ describe("daily Issue screen", () => {
     expect(screen.queryByRole("form", { name: "Open daily issue" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Create / Open Daily Issue" })).toBeNull();
     fireEvent.click(await screen.findByRole("button", { name: /ISS-DAILY-10/ }));
-    await screen.findByRole("form", { name: "Record issue loading" });
+    await screen.findByRole("form", { name: "Allot issue gang and truck" });
     expect(document.querySelector('input[type="file"]')).toBeNull();
     expect(screen.queryByLabelText("Expected bags")).toBeNull();
     expect(screen.queryByText(/Railway Wagons/)).toBeNull();
     expect(screen.queryByRole("option", { name: /OTHER/ })).toBeNull();
-    fillLoad();
-    fireEvent.click(screen.getByRole("button", { name: "Save Loaded Bags" }));
+    fillAllotment();
+    fireEvent.click(screen.getByRole("button", { name: "Allot Gang and Truck" }));
+    const recordActual = await screen.findByRole("button", { name: "Record actual loading" });
+    expect(loads).toHaveLength(0);
+    expect(allotments[0]).toMatchObject({ planned_bags: 120, actual_bags: 0, status: "IN_PROGRESS" });
+    fireEvent.click(recordActual);
+    fireEvent.change(screen.getByLabelText("Actual bags loaded"), { target: { value: "110" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save Actual Loading" }));
     const table = screen.getByRole("table", { name: "Daily loading entries" });
     await within(table).findByText("HTX-DAILY-1");
-    expect(within(table).getByText("120")).toBeTruthy();
+    expect(within(table).getByText("110")).toBeTruthy();
     expect(within(table).getByText("G6")).toBeTruthy();
     expect(within(table).getByText("GJ00DL0001")).toBeTruthy();
     expect(within(table).getByText("SUBMITTED")).toBeTruthy();
     const creation = api.mock.calls.find(([path]) => path === "/api/v1/operations/daily-issue");
     expect(creation).toBeUndefined();
-    const record = api.mock.calls.find(([path]) => path === "/api/v1/operations/10/issue-loads");
-    expect(JSON.parse(String(record?.[1]?.body))).toMatchObject({ gang_id: 6, truck_id: 7, bags_loaded: 120 });
+    const allotted = api.mock.calls.find(([path]) => path === "/api/v1/operations/10/issue-truck-assignments");
+    expect(JSON.parse(String(allotted?.[1]?.body))).toEqual({ gang_id: 6, truck_id: 7, planned_bags: 120, activity_type_id: 8 });
+    const record = api.mock.calls.find(([path]) => path === "/api/v1/operations/allocations/20/issue-work");
+    expect(JSON.parse(String(record?.[1]?.body))).toMatchObject({ actual_bags: 110, work_date: day });
+    expect(api.mock.calls.some(([path]) => path.endsWith("/issue-loads"))).toBe(false);
     expect(api.mock.calls.some(([path]) => path.includes("import"))).toBe(false);
     fireEvent.click(screen.getAllByRole("button", { name: "Receipt Operation" })[0]);
     await screen.findByText(/Select an operation created by your administrator/);
     expect(screen.queryByLabelText("Dispatch sheet")).toBeNull();
   });
 
-  it("retries the same loaded entry with the same key after a connection failure", async () => {
+  it("retries actual loading against the same allotment after a connection failure", async () => {
     opened = true;
     const normal = api.getMockImplementation()!;
     let attempt = 0;
     api.mockImplementation(async (path, options) => {
-      if (path === "/api/v1/operations/10/issue-loads" && attempt++ === 0) throw new Error("Connection interrupted");
+      if (path === "/api/v1/operations/allocations/20/issue-work" && attempt++ === 0) throw new Error("Connection interrupted");
       return normal(path, options);
     });
     render(<DailyIssuePage user={user} masters={masters} onRefreshMasters={vi.fn().mockResolvedValue(undefined)} />);
     fireEvent.click(await screen.findByRole("button", { name: /ISS-DAILY-10/ }));
-    await screen.findByRole("form", { name: "Record issue loading" }); fillLoad();
-    fireEvent.click(screen.getByRole("button", { name: "Save Loaded Bags" }));
+    await screen.findByRole("form", { name: "Allot issue gang and truck" });
+    await allotAndOpenActual();
+    fireEvent.change(screen.getByLabelText("Actual bags loaded"), { target: { value: "120" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save Actual Loading" }));
     await screen.findByText("Connection interrupted");
-    expect((screen.getByLabelText("Bags loaded") as HTMLInputElement).value).toBe("120");
-    fireEvent.click(screen.getByRole("button", { name: "Save Loaded Bags" }));
+    expect((screen.getByLabelText("Actual bags loaded") as HTMLInputElement).value).toBe("120");
+    fireEvent.click(screen.getByRole("button", { name: "Save Actual Loading" }));
     await within(screen.getByRole("table", { name: "Daily loading entries" })).findByText("HTX-DAILY-1");
-    const keys = api.mock.calls.filter(([path]) => path.endsWith("/issue-loads"))
-      .map(([, options]) => JSON.parse(String(options?.body)).idempotency_key);
-    expect(keys).toHaveLength(2); expect(keys[0]).toBeTruthy(); expect(keys[0]).toBe(keys[1]);
+    const saves = api.mock.calls.filter(([path]) => path.endsWith("/issue-work"));
+    expect(saves).toHaveLength(2); expect(saves[0]).toEqual(saves[1]);
     expect(loads).toHaveLength(1);
   });
 
@@ -138,14 +165,14 @@ describe("daily Issue screen", () => {
     const nextDay = tomorrow.toISOString().slice(0, 10);
     fireEvent.change(screen.getByLabelText("Issue date (IST)"), { target: { value: nextDay } });
     await waitFor(() => expect(api.mock.calls.some(([path]) => path.endsWith(`operation_date=${nextDay}`))).toBe(true));
-    expect(screen.queryByRole("form", { name: "Record issue loading" })).toBeNull();
+    expect(screen.queryByRole("form", { name: "Allot issue gang and truck" })).toBeNull();
   });
 
   it("prevents loading into an approved or locked daily operation", async () => {
     issue.is_locked = true; issue.status = "APPROVED"; opened = true;
     render(<DailyIssuePage user={user} masters={masters} onRefreshMasters={vi.fn().mockResolvedValue(undefined)} />);
     fireEvent.click(await screen.findByRole("button", { name: /ISS-DAILY-10/ }));
-    await screen.findByRole("form", { name: "Record issue loading" });
+    await screen.findByRole("form", { name: "Allot issue gang and truck" });
     expect((screen.getByLabelText("Gang").closest("fieldset") as HTMLFieldSetElement).disabled).toBe(true);
     expect(screen.getByText(/This issue is locked/)).toBeTruthy();
   });

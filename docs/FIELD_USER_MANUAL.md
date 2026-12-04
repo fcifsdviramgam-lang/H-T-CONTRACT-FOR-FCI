@@ -20,9 +20,10 @@
 
 ## 3. Railway & Road Issue Operations
 1. Open **Issue Operation**, choose **Issue date (IST)**, and select the daily operation created by your administrator. If no issue appears for your assigned depots and date, ask your administrator to create one.
-2. Select **Gang**, **Truck**, and **Bags loaded**, then select **Save Loaded Bags**. This records actual completed loading, the gang/truck work record and one physical issue. The entered bags remain pending administrator verification. Add another entry for each completed loading; retries do not duplicate the saved entry.
-3. Review the day's loading table and totals, then select **Submit Day for Verification**. An administrator can approve the day or return it for correction. Approved days are locked against further loading.
-4. Issue has no sheet uploads or wagon-entry steps. Historical administrator-created operations remain listed under their recorded date. Older field-created movements remain available to administrators only. Receipt retains dispatch-sheet upload within a selected operation.
+2. Select **Gang**, **Truck**, and **Allotted bags**, then select **Allot Gang and Truck**. This saves planned loading in the work table without posting handling or physical stock. The table shows allotted bags, actual loaded bags, remaining bags and status for each gang/truck allotment.
+3. After loading finishes, select **Record actual loading** on the allotment. Enter **Actual bags loaded**, **Work date (IST)** and optional remarks, then select **Save Actual Loading**. This completes the allotment, records actual handling and one physical issue, and leaves the loading pending administrator verification. Actual bags can differ from allotted bags. Retrying the same completion does not duplicate its handling or stock entry. Do not enter the same loading again separately. The gang becomes available when all its active allotments finish.
+4. Review the day's allotment and loading tables, then select **Submit Day for Verification**. An administrator can approve the day or return it for correction. Approved days are locked against further allotments or loading.
+5. Issue has no sheet uploads or wagon-entry steps. Historical administrator-created operations and completed loading remain visible under their recorded date. Older field-created movements remain available to administrators only. Receipt retains dispatch-sheet upload within a selected operation.
 
 ## 4. Labour & Truck Management
 - **Labour Management**: Register labourers and gangs, mark **Bulk Gang Present** attendance in one tap, and track gang productivity.
