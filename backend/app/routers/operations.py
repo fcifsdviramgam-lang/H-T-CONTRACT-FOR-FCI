@@ -109,6 +109,7 @@ def _serialize_op(op: Operation) -> dict:
 @router.get("")
 def list_operations(
     operation_kind: str | None = None,
+    operation_date: date | None = None,
     depot_id: int | None = None,
     status: str | None = None,
     current_user: User = Depends(get_current_user),
@@ -120,6 +121,8 @@ def list_operations(
         q = q.filter(Operation.depot_id.in_(allowed))
     if operation_kind:
         q = q.filter(Operation.operation_kind == operation_kind.upper())
+    if operation_date:
+        q = q.filter(Operation.operation_date == operation_date)
     if depot_id:
         q = q.filter(Operation.depot_id == depot_id)
     if status:
@@ -341,6 +344,8 @@ def _check_wagon_import_access(user: User, op: Operation):
     if allowed is not None and (op.depot_id not in allowed
         or op.operation_kind.lower() not in (user.module_permissions or [])):
         raise HTTPException(403, "Wagon import requires permission for this operation and assigned depot.")
+    if op.operation_kind != "RECEIPT":
+        raise HTTPException(400, "Sheet uploads are available for Receipt operations only. Use daily Issue loading entries.")
 
 
 @router.get("/{operation_id}/wagons/import-template")
