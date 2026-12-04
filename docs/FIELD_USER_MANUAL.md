@@ -7,7 +7,9 @@
 
 ## 2. Railway & Road Receipt Operations
 1. Open **Receipt Operation** and create a new operation (select Depot, Contractor, Contract, Commodity, Receipt Type, Rake Number, Expected Bags).
-2. Add wagons individually or upload a rake wagon list via **Import Excel (.xlsx)** (`wagon_number`, `wagon_type`, `expected_bags`, `expected_weight_mt`, `remarks`).
+2. For a **Railway Receipt**, use **Upload dispatch sheet** before creating the receipt. Download the Excel template or use a first sheet with **Wagon Number**, **Bags**, and **Weight MT** (or **Weight KG**); **Wagon Type** and **Remarks** are optional. Preview up to 500 wagon rows, correct any errors or duplicate wagons, then select **Create Receipt with Dispatch Sheet**. The receipt, its wagons, and their bags and weights save together. Receipt totals come from the sheet; no actual stock is posted. Keep wagon numbers with leading zeros as Excel text, and paste formula results as values.
+   - Under **Assign gang to receipt wagon**, choose an imported wagon; its bags and weight appear in the selector. Planned bags fill from that wagon and can be reduced for partial assignments. Select the gang and work; choose a truck for direct wagon-to-truck loading.
+   - You can still add wagons individually or import a wagon list after opening an existing operation via **Import wagons from Excel** (`wagon_number`, `wagon_type`, `expected_bags`, `expected_weight_mt`, `remarks`).
 3. Record handling activities in **Universal Handling Activity Entry**:
    - Tap **Repeat Last Selection** to carry forward the previous wagon, truck, gang, and activity without retyping.
    - Enter bags using the mobile numeric keypad.
