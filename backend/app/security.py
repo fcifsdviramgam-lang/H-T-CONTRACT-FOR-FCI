@@ -150,12 +150,14 @@ def get_client_ip(request: Request) -> str:
     return request.client.host if request.client else "unknown"
 
 
-def enforce_operation_access(user: User, operation: Operation) -> None:
+def enforce_operation_access(user: User, operation: Operation, *, module: str | None = None) -> None:
     enforce_depot_access(user, operation.depot_id)
     if get_allowed_depot_ids(user) is not None:
         creator = operation.created_by
         if not creator or not creator.role or creator.role.code != "ADMIN":
             raise HTTPException(403, "Field users can work only on operations created by an administrator.")
+        if module and module not in (user.module_permissions or []):
+            raise HTTPException(403, f"You do not have permission for the {module} work module.")
 
 
 def enforce_operation_links(db: Session, operation: Operation, *, wagon_ids=(), rake_id=None, truck_trip_id=None) -> None:

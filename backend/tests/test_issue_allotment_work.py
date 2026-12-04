@@ -125,7 +125,7 @@ def test_issue_completion_rejects_other_work_and_previously_completed_loading(cl
     assert client.post(work_path(other.json()["created_assignment_ids"][0]), headers=field, json=data).status_code == 400
     assert client.post(f'/api/v1/operations/allocations/{assignment}/receipt-work', headers=field, json=data).status_code == 400
     assert client.patch(f'/api/v1/operations/allocations/{assignment}', headers=field,
-        json={"status": "CANCELLED"}).status_code == 200
+        json={"status": "CANCELLED", "reason": "Unused test allotment"}).status_code == 200
     assert client.post(work_path(assignment), headers=field, json=data).status_code == 409
     legacy = client.post(f'/api/v1/operations/{issue["id"]}/issue-loads', headers=field, json=crew)
     assert legacy.status_code == 201

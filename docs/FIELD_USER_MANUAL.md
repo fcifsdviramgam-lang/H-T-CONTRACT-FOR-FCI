@@ -16,13 +16,14 @@
    - Tap **Repeat Last Selection** to carry forward the previous wagon, truck, gang, and activity without retyping.
    - Enter bags using the mobile numeric keypad.
    - **Important Accounting Rule**: Check **Count toward Physical Stock** ONLY at the physical receipt boundary (e.g., Wagon Unloading or Direct Wagon-to-Truck). Uncheck it for subsequent internal stages (De-pilling, Truck Loading, Stacking) so 500 physical bags are never misreported as 2,000+ physical bags.
-4. Tap **Submit to Admin** once unloading and reconciliation are complete.
+4. If an allotment will not be used and no actual work was recorded, select **Cancel allotment** and enter the reason. Cancelled work does not change stock. Recorded work must be corrected by the administrator.
+5. Tap **Submit to Admin** once unloading and reconciliation are complete. Finish or cancel all active gang allotments and finish active truck trips first; the screen shows the unfinished counts.
 
 ## 3. Railway & Road Issue Operations
 1. Open **Issue Operation**, choose **Issue date (IST)**, and select the daily operation created by your administrator. If no issue appears for your assigned depots and date, ask your administrator to create one.
 2. Select **Gang**, **Truck**, and **Allotted bags**, then select **Allot Gang and Truck**. This saves planned loading in the work table without posting handling or physical stock. The table shows allotted bags, actual loaded bags, remaining bags and status for each gang/truck allotment.
 3. After loading finishes, select **Record actual loading** on the allotment. Enter **Actual bags loaded**, **Work date (IST)** and optional remarks, then select **Save Actual Loading**. This completes the allotment, records actual handling and one physical issue, and leaves the loading pending administrator verification. Actual bags can differ from allotted bags. Retrying the same completion does not duplicate its handling or stock entry. Do not enter the same loading again separately. The gang becomes available when all its active allotments finish.
-4. Review the day's allotment and loading tables, then select **Submit Day for Verification**. An administrator can approve the day or return it for correction. Approved days are locked against further allotments or loading.
+4. Review the day's allotment and loading tables. Use **Cancel allotment** with a reason for unused planned loading that has no actual work. Finish all remaining allotments and active truck trips, then select **Submit Day for Verification**. An administrator can approve the day or return it for correction. Approved days are locked against further allotments or loading.
 5. Issue has no sheet uploads or wagon-entry steps. Historical administrator-created operations and completed loading remain visible under their recorded date. Older field-created movements remain available to administrators only. Receipt retains dispatch-sheet upload within a selected operation.
 
 ## 4. Labour & Truck Management
@@ -31,5 +32,7 @@
 - **Truck Management**: Register trucks (duplicates prevented automatically), log multiple trips per truck per day (conflicting active trips are blocked), and check **Truck & Wagon Reconciliation**.
 
 ## 5. Offline Draft Entry & Sync
-- If mobile internet drops at a railway siding, saving a handling activity queues it locally with a unique idempotency key.
-- When connectivity returns, tap the amber **Offline Queue** badge in the top bar to synchronize safely without creating duplicates.
+- If mobile internet drops at a railway siding, saving a supported handling activity preserves a local draft with the original request key. Validation or permission errors must be corrected; those server responses do not create offline drafts.
+- When connectivity returns, sign into the same account and tap **Offline Queue** to synchronize. Each account sees only its own drafts; failed sync items remain on the device. Do not clear browser storage while drafts are pending.
+- Older drafts whose original account is unknown remain preserved. An administrator can use **Review older drafts** to assign each draft to its original owner before that owner syncs it. Review does not submit the work.
+- A temporary Master-data fetch failure keeps you signed in. Use **Refresh access** to reload. If a saved-session check fails temporarily, choose **Retry saved session**.

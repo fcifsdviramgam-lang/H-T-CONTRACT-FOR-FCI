@@ -131,7 +131,7 @@ def generate_workslip(
     if payload.transaction_ids:
         q = q.filter(HandlingTransaction.id.in_(payload.transaction_ids))
 
-    txns = q.order_by(HandlingTransaction.id.asc()).all()
+    txns = q.order_by(HandlingTransaction.id.asc()).with_for_update().all()
     if not txns:
         raise HTTPException(status_code=400, detail="No verified/approved handling transactions found for selection.")
 
@@ -322,6 +322,8 @@ def transition_workslip_status(
     valid = {"DRAFT", "SUBMITTED", "UNDER_VERIFICATION", "RETURNED", "VERIFIED", "APPROVED", "CANCELLED"}
     if new_status not in valid:
         raise HTTPException(status_code=400, detail="Invalid workslip status.")
+    if ws.status == "CANCELLED" and new_status != "CANCELLED":
+        raise HTTPException(409, "A cancelled workslip cannot be reopened. Generate a new workslip from eligible work.")
 
     if ws.status == "INCLUDED_IN_BILL":
         raise HTTPException(status_code=409, detail="Workslip is already included in a contractor bill and cannot be altered.")

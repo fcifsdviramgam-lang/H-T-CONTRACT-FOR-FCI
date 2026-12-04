@@ -30,10 +30,15 @@ Before field users begin operations, configure:
 - Suspend/deactivate users or reset passwords anytime; every change is logged in the immutable **Audit Trail**.
 
 ## 5. Verification, Workslips & Contractor Billing
-1. Review submitted operations and transactions; **Verify & Approve** or **Return for Correction**.
-2. To correct an already-approved transaction, use **Authorized Correction** with a mandatory written reason — the original snapshot is preserved in `handling_transaction_revisions`.
+1. Review submitted operations and transactions; **Verify & Approve** or **Return for Correction**. Active gang allotments and truck trips block submission, verification, approval and locking. Complete the work or cancel unused allotments with a reason first.
+2. To correct a recorded transaction, use **Authorized Correction** in Receipt or **Correct loading** in Issue with a mandatory written reason — the original snapshot is preserved in `handling_transaction_revisions`. Physical corrections update the linked stock entry and movement totals together; internal handling corrections leave stock unchanged. If an older physical record cannot be matched uniquely, reconcile it against the stock register and select the matching stock entry explicitly. Never select an entry solely because its bag count matches. Reducing bags below an active workslip's inclusion requires revising/cancelling that workslip first.
 3. Generate **Workslips** from verified/approved transactions (duplicate inclusion is blocked at DB + service layers). Approve & Lock workslips, then download A4 PDF or Excel.
 4. Generate **Contractor Bills** from approved unbilled workslips, verify GST/TDS/recoveries/penalties, record payments, and export A4 PDF/Excel.
+5. Record each payment with its actual reference; paid status is derived from payments. An identical retry of the same reference does not create another payment. A bill with payments cannot be cancelled/returned to release its workslips. Cancelled bills and workslips cannot reopen.
+
+## Schema update for stock corrections
+
+The normal startup command runs `alembic upgrade head`. Revision `0003_physical_handling_link` adds a nullable, unique link from physical stock to its handling transaction. It preserves existing stock quantities and leaves historical links empty until a safe unique match or explicit administrator correction. It does not perform a bulk stock reconciliation. Use the existing backup procedure before deploying a schema update.
 
 ## 6. Database Backup & Restore (PostgreSQL)
 ```bash

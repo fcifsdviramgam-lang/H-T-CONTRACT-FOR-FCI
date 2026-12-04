@@ -104,7 +104,10 @@ def test_receipt_work_checks_quantities_dates_permissions_and_locked_operations(
     assert client.post(target, headers=field, json=data).status_code == 403
     db_session.get(Operation, op["id"]).created_by_id = original_creator
     db_session.commit(); db_session.expire_all()
-    assert client.post(f'/api/v1/operations/{op["id"]}/workflow', headers=seeded_env["admin_headers"], json={"action": "APPROVED"}).status_code == 200
+    assert client.post(f'/api/v1/operations/{op["id"]}/workflow', headers=seeded_env["admin_headers"], json={"action": "APPROVED"}).status_code == 409
+    # A historically locked operation may still contain unfinished allotments.
+    db_session.get(Operation, op["id"]).is_locked = True
+    db_session.commit()
     assert client.post(target, headers=field, json=data).status_code == 403
     assert client.patch(f"/api/v1/operations/allocations/{assignment}", headers=field, json={"actual_bags": 50, "status": "COMPLETED"}).status_code == 403
     assert db_session.query(HandlingTransaction).count() == db_session.query(PhysicalMovement).count() == 0

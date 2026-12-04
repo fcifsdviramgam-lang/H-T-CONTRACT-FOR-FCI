@@ -3,14 +3,17 @@ import { apiFetch } from "../services/api";
 import { operationContractProblem, selectableOperationContracts } from "../services/operationContracts";
 import type { AuthUser, MasterBundle } from "../types";
 import { IssueGangWorkDone, type ReceiptGangWork } from "../components/ReceiptGangWorkDone";
+import { CancelAllotmentForm } from "../components/CancelAllotmentForm";
+import { TransactionCorrectionForm } from "../components/TransactionCorrectionForm";
 
 type Issue = { id: number; operation_number: string; operation_date: string; depot_id: number; depot_name?: string;
   contractor_id: number; contract_number?: string; commodity_name?: string; actual_physical_bags: number;
-  status: string; is_locked: boolean; reused?: boolean };
+  status: string; is_locked: boolean; reused?: boolean; unfinished_work?: { truck_trips: number } };
 type Gang = { id: number; gang_code: string; gang_name: string; contractor_id: number; assigned_depot_id?: number | null; availability_status: string };
 type Truck = { id: number; registration_number: string; contractor_id: number; status: string };
 type Entry = { id: number; transaction_code: string; activity_code: string; truck_id?: number; truck_number?: string;
-  gang_id?: number; gang_code?: string; actual_bags: number; approval_status: string };
+  gang_id?: number; gang_code?: string; actual_bags: number; approval_status: string; weight_mt: string;
+  is_physical_stock_event: boolean; physical_entry_id?: number | null; remarks?: string };
 const field = "block w-full h-11 px-3 rounded-lg border border-slate-300 bg-white text-sm";
 const card = "bg-white rounded-xl border border-slate-200 p-4 space-y-3";
 const todayIst = () => new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
@@ -27,6 +30,8 @@ export function DailyIssuePage({ user, masters, onRefreshMasters }: {
   const [entries, setEntries] = useState<Entry[]>([]);
   const [workRows, setWorkRows] = useState<ReceiptGangWork[]>([]);
   const [selectedWork, setSelectedWork] = useState<ReceiptGangWork | null>(null);
+  const [cancelWork, setCancelWork] = useState<ReceiptGangWork | null>(null);
+  const [correctionTxn, setCorrectionTxn] = useState<Entry | null>(null);
   const [gangs, setGangs] = useState<Gang[]>([]);
   const [trucks, setTrucks] = useState<Truck[]>([]);
   const [gangId, setGangId] = useState("");
@@ -44,7 +49,7 @@ export function DailyIssuePage({ user, masters, onRefreshMasters }: {
   const selectionRequest = useRef(0);
   const activeDay = useRef(day);
   activeDay.current = day;
-  const busy = creating || saving || workflowBusy || selectedWork !== null;
+  const busy = creating || saving || workflowBusy || selectedWork !== null || cancelWork !== null || correctionTxn !== null;
   const contracts = selectableOperationContracts(masters);
   const contract = contracts.find((c) => String(c.id) === contractId);
   const contractProblem = contract ? operationContractProblem(contract, depotId, String(contract.contractor_id), day) : "";
@@ -54,6 +59,8 @@ export function DailyIssuePage({ user, masters, onRefreshMasters }: {
   const loads = entries.filter((entry) => entry.activity_code === "GODOWN_TO_TRUCK_LOADING"
     && entry.truck_id && entry.gang_id && entry.approval_status !== "CANCELLED");
   const allotments = workRows.filter((row) => row.activity_code === "GODOWN_TO_TRUCK_LOADING");
+  const pendingTrips = selected?.unfinished_work?.truck_trips ?? 0;
+  const pendingAllotments = workRows.filter((row) => ["ASSIGNED", "IN_PROGRESS"].includes(row.status)).length;
   const loadingActivity = masters.activityTypes.find((activity) => activity.code === "GODOWN_TO_TRUCK_LOADING"
     && (activity.category === "ISSUE" || activity.category === "BOTH"));
 
@@ -75,7 +82,7 @@ export function DailyIssuePage({ user, masters, onRefreshMasters }: {
   }, [loadResources, onRefreshMasters]);
   useEffect(() => {
     selectionRequest.current += 1;
-    setSelected(null); setEntries([]); setWorkRows([]); setSelectedWork(null); setIssues([]); setGangId(""); setTruckId(""); setBags("");
+    setSelected(null); setEntries([]); setWorkRows([]); setSelectedWork(null); setCancelWork(null); setCorrectionTxn(null); setIssues([]); setGangId(""); setTruckId(""); setBags("");
     setSelectionLoading(false); setNotice(""); setError("");
     void loadDay().catch((e) => setError(e.message || "Could not load daily issues."));
   }, [loadDay]);
@@ -84,7 +91,7 @@ export function DailyIssuePage({ user, masters, onRefreshMasters }: {
     const request = ++selectionRequest.current;
     setSelectionLoading(true);
     if (resetForm) {
-      setSelected(null); setEntries([]); setWorkRows([]); setSelectedWork(null); setGangId(""); setTruckId(""); setBags("");
+      setSelected(null); setEntries([]); setWorkRows([]); setSelectedWork(null); setCancelWork(null); setCorrectionTxn(null); setGangId(""); setTruckId(""); setBags("");
     }
     try {
       const [detail, transactions, work] = await Promise.all([
@@ -222,6 +229,12 @@ export function DailyIssuePage({ user, masters, onRefreshMasters }: {
           <button type="submit" className="touch-btn bg-fci-700 text-white text-sm self-end">{saving ? "Saving…" : "Allot Gang and Truck"}</button>
         </fieldset>
       </form>
+      {pendingTrips > 0 && <p role="status" className="text-sm text-amber-800">{pendingTrips} truck trip(s) are still active. Finish them in Truck Management before submitting or approving.</p>}
+      {pendingAllotments > 0 && <p role="status" className="text-sm text-amber-800">{pendingAllotments} unfinished allotment(s). Record actual work or cancel unused allotments before submitting or approving.</p>}
+      {cancelWork && <CancelAllotmentForm key={cancelWork.id} assignment={cancelWork} onClose={() => setCancelWork(null)} onSaved={async () => {
+        await openIssue(selected, false); await loadDay(); await loadResources(); setCancelWork(null);
+        setNotice("Unused allotment cancelled. No stock was changed.");
+      }} />}
       {selectedWork && <IssueGangWorkDone key={`${selected.id}-${selectedWork.id}`} assignment={selectedWork} locked={selected.is_locked}
         issueDate={selected.operation_date} onCancel={() => setSelectedWork(null)} onSaved={async () => {
           await openIssue(selected, false); await loadDay(); await loadResources();
@@ -233,21 +246,26 @@ export function DailyIssuePage({ user, masters, onRefreshMasters }: {
           <th className="p-2 border">Status</th><th className="p-2 border">Action</th></tr></thead>
         <tbody>{allotments.length ? allotments.map((row) => <tr key={row.id}>
           <td className="p-2 border">{row.gang_code}</td><td className="p-2 border">{row.truck_number}</td>
-          <td className="p-2 border">{row.planned_bags}</td><td className="p-2 border">{row.actual_bags}</td><td className="p-2 border">{Math.max(0, row.planned_bags - row.actual_bags)}</td>
+          <td className="p-2 border">{row.planned_bags}</td><td className="p-2 border">{row.actual_bags}</td><td className="p-2 border">{row.status === "CANCELLED" ? 0 : Math.max(0, row.planned_bags - row.actual_bags)}</td>
           <td className="p-2 border">{row.status}</td><td className="p-2 border">{["ASSIGNED", "IN_PROGRESS"].includes(row.status) && <button type="button"
-            disabled={busy || selectionLoading || selected.is_locked} onClick={() => setSelectedWork(row)} className="touch-btn bg-fci-700 text-white text-xs disabled:opacity-50">Record actual loading</button>}</td>
+            disabled={busy || selectionLoading || selected.is_locked} onClick={() => setSelectedWork(row)} className="touch-btn bg-fci-700 text-white text-xs disabled:opacity-50">Record actual loading</button>}
+            {["ASSIGNED", "IN_PROGRESS"].includes(row.status) && row.actual_bags === 0 && <button type="button" disabled={busy || selected.is_locked}
+              onClick={() => setCancelWork(row)} className="touch-btn border text-xs disabled:opacity-50">Cancel allotment</button>}</td>
         </tr>) : <tr><td colSpan={7} className="p-3 border text-slate-500">No allotments yet. Allot a gang, truck and bags above.</td></tr>}</tbody>
       </table></div>
+      {correctionTxn && user.role === "ADMIN" && <TransactionCorrectionForm key={correctionTxn.id} transaction={correctionTxn} onClose={() => setCorrectionTxn(null)}
+        onSaved={async () => { await openIssue(selected, false); await loadDay(); setCorrectionTxn(null); setNotice("Authorized loading correction saved with revision history."); }} />}
       <div className="overflow-x-auto"><table aria-label="Daily loading entries" className="w-full text-sm text-left border-collapse">
-        <thead><tr className="bg-slate-100"><th className="p-2 border">Entry</th><th className="p-2 border">Gang</th><th className="p-2 border">Truck</th><th className="p-2 border">Bags loaded</th><th className="p-2 border">Verification</th></tr></thead>
+        <thead><tr className="bg-slate-100"><th className="p-2 border">Entry</th><th className="p-2 border">Gang</th><th className="p-2 border">Truck</th><th className="p-2 border">Bags loaded</th><th className="p-2 border">Verification</th>{user.role === "ADMIN" && <th className="p-2 border">Correction</th>}</tr></thead>
         <tbody>{loads.length ? loads.map((entry) => <tr key={entry.id}><td className="p-2 border">{entry.transaction_code}</td><td className="p-2 border">{entry.gang_code}</td>
-          <td className="p-2 border">{entry.truck_number}</td><td className="p-2 border font-semibold">{entry.actual_bags}</td><td className="p-2 border">{entry.approval_status}</td></tr>)
-          : <tr><td colSpan={5} className="p-3 border text-slate-500">No loading entries yet.</td></tr>}</tbody>
+          <td className="p-2 border">{entry.truck_number}</td><td className="p-2 border font-semibold">{entry.actual_bags}</td><td className="p-2 border">{entry.approval_status}</td>
+          {user.role === "ADMIN" && <td className="p-2 border"><button type="button" disabled={busy} onClick={() => setCorrectionTxn(entry)} className="touch-btn border text-xs disabled:opacity-50">Correct loading</button></td>}</tr>)
+          : <tr><td colSpan={user.role === "ADMIN" ? 6 : 5} className="p-3 border text-slate-500">No loading entries yet.</td></tr>}</tbody>
       </table></div>
       <div className="flex flex-wrap gap-2 border-t pt-3">
-        <button type="button" disabled={busy || selected.is_locked || !loads.length} onClick={() => void workflow("SUBMITTED")} className="touch-btn bg-sky-700 text-white text-sm disabled:opacity-50">Submit Day for Verification</button>
+        <button type="button" disabled={busy || selected.is_locked || !loads.length || pendingAllotments > 0 || pendingTrips > 0} onClick={() => void workflow("SUBMITTED")} className="touch-btn bg-sky-700 text-white text-sm disabled:opacity-50">Submit Day for Verification</button>
         {user.role === "ADMIN" && <>
-          <button type="button" disabled={busy || selected.is_locked || !loads.length} onClick={() => void workflow("APPROVED")} className="touch-btn bg-emerald-700 text-white text-sm disabled:opacity-50">Approve Day</button>
+          <button type="button" disabled={busy || selected.is_locked || !loads.length || pendingAllotments > 0 || pendingTrips > 0} onClick={() => void workflow("APPROVED")} className="touch-btn bg-emerald-700 text-white text-sm disabled:opacity-50">Approve Day</button>
           <button type="button" disabled={busy} onClick={() => void workflow("RETURNED")} className="touch-btn border text-sm disabled:opacity-50">Return for Correction</button>
         </>}
       </div>

@@ -36,10 +36,10 @@ describe("Offline Queue Idempotency Logic", () => {
       method: "POST",
       payload: { actual_bags: 500 },
       label: "Receipt 500 bags",
-    });
+    }, "1");
     expect(item.payload.idempotency_key).toBeTruthy();
-    expect(getOfflineQueue().length).toBe(1);
-    removeOfflineItem(item.id);
-    expect(getOfflineQueue().length).toBe(0);
+    expect(getOfflineQueue("1").length).toBe(1);
+    removeOfflineItem(item.id, "1");
+    expect(getOfflineQueue("1").length).toBe(0);
   });
 });

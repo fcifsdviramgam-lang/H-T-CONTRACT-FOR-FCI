@@ -16,19 +16,13 @@ def reconcile_wagon(db: Session, wagon: RailwayWagon) -> dict:
     Physical quantity is derived from PhysicalMovement rows linked to this wagon (or wagon.actual_bags if recorded directly).
     Handling activity volumes are kept completely separate.
     """
-    phys_bags = (
-        db.query(func.coalesce(func.sum(PhysicalMovement.physical_bags), 0))
-        .filter(PhysicalMovement.wagon_id == wagon.id)
-        .scalar()
-    ) or 0
-    phys_wt = (
-        db.query(func.coalesce(func.sum(PhysicalMovement.physical_weight_mt), Decimal("0.0000")))
-        .filter(PhysicalMovement.wagon_id == wagon.id)
-        .scalar()
-    ) or Decimal("0.0000")
+    physical_entries, phys_bags, phys_wt = db.query(func.count(PhysicalMovement.id),
+        func.coalesce(func.sum(PhysicalMovement.physical_bags), 0),
+        func.coalesce(func.sum(PhysicalMovement.physical_weight_mt), Decimal("0.0000"))).filter(
+        PhysicalMovement.wagon_id == wagon.id).one()
 
     # Never overwrite actual_bags with expected_bags; only reflect recorded physical movements when present
-    if phys_bags > 0:
+    if physical_entries:
         wagon.actual_bags = int(phys_bags)
         wagon.actual_weight_mt = Decimal(str(phys_wt))
 
@@ -55,7 +49,7 @@ def reconcile_wagon(db: Session, wagon: RailwayWagon) -> dict:
     elif actual >= expected and expected > 0 and wagon.status != "VERIFIED":
         wagon.status = "UNLOADING_COMPLETED" if wagon.operation.operation_kind == "RECEIPT" else "LOADING_COMPLETED"
 
-    truck_trips = db.query(TruckTrip).filter(TruckTrip.wagon_id == wagon.id).all()
+    truck_trips = db.query(TruckTrip).filter(TruckTrip.wagon_id == wagon.id, TruckTrip.status != "CANCELLED").all()
     total_truck_loaded = sum(int(t.bags_loaded or 0) for t in truck_trips)
     total_truck_unloaded = sum(int(t.bags_unloaded or 0) for t in truck_trips)
 

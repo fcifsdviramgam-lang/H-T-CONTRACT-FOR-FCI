@@ -61,6 +61,7 @@ export interface MasterBundle {
 }
 
 export interface OfflineDraftItem {
+  ownerId?: string;
   id: string;
   endpoint: string;
   method: "POST" | "PATCH";

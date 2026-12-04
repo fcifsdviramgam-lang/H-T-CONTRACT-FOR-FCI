@@ -65,6 +65,10 @@ beforeEach(() => {
         activity_code: "GODOWN_TO_TRUCK_LOADING", approval_status: "SUBMITTED" });
       return { actual_bags: body.actual_bags };
     }
+    if (path === "/api/v1/operations/allocations/20/cancel") {
+      allotments = allotments.map((row) => ({ ...row, status: "CANCELLED" }));
+      return { id: 20, status: "CANCELLED" };
+    }
     return [];
   });
 });
@@ -90,6 +94,26 @@ async function allotAndOpenActual() {
 }
 
 describe("daily Issue screen", () => {
+  it("blocks approval of unfinished work and lets an unused allotment be cancelled with a reason", async () => {
+    opened = true;
+    loads.push({ id: 99, transaction_code: "HTX-EARLIER", actual_bags: 10, gang_id: 6, truck_id: 7,
+      gang_code: "G6", truck_number: "GJ00DL0001", activity_code: "GODOWN_TO_TRUCK_LOADING", approval_status: "SUBMITTED" });
+    render(<DailyIssuePage user={{ ...user, role: "ADMIN" }} masters={masters} onRefreshMasters={vi.fn().mockResolvedValue(undefined)} />);
+    fireEvent.click(await screen.findByRole("button", { name: /ISS-DAILY-10/ }));
+    await screen.findByRole("form", { name: "Allot issue gang and truck" });
+    fillAllotment(); fireEvent.click(screen.getByRole("button", { name: "Allot Gang and Truck" }));
+    const cancel = await screen.findByRole("button", { name: "Cancel allotment" });
+    expect((screen.getByRole("button", { name: "Approve Day" }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(cancel);
+    fireEvent.change(screen.getByLabelText("Cancellation reason"), { target: { value: "Truck changed before loading" } });
+    fireEvent.click(screen.getByRole("button", { name: "Cancel this allotment" }));
+    await screen.findByText("Unused allotment cancelled. No stock was changed.");
+    expect(screen.getByText("CANCELLED")).toBeTruthy();
+    expect((screen.getByRole("button", { name: "Approve Day" }) as HTMLButtonElement).disabled).toBe(false);
+    expect(loads).toHaveLength(1);
+    const request = api.mock.calls.find(([path]) => path.endsWith("/20/cancel"));
+    expect(JSON.parse(String(request?.[1]?.body))).toEqual({ reason: "Truck changed before loading" });
+  });
   it("allots gang, truck and planned bags, then records actual loading through app navigation", async () => {
     opened = true;
     render(<App />);

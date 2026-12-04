@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { apiFetch, getToken, setToken, syncOfflineQueue } from "./services/api";
-import { getOfflineQueue } from "./services/offlineQueue";
+import { getLegacyOfflineQueue, getOfflineQueue } from "./services/offlineQueue";
+import { LegacyOfflineReview } from "./components/LegacyOfflineReview";
 import { AuthUser, Language, MasterBundle } from "./types";
 import { Layout } from "./components/Layout";
 import { LoginPage } from "./pages/LoginPage";
@@ -24,10 +25,16 @@ const EMPTY_MASTERS: MasterBundle = {
 export default function App() {
   const [user, setUser] = useState<AuthUser | null>(null);
   const [checkingAuth, setCheckingAuth] = useState(true);
+  const [authError, setAuthError] = useState("");
+  const [authAttempt, setAuthAttempt] = useState(0);
   const [activeTab, setActiveTab] = useState("dashboard");
   const [lang, setLang] = useState<Language>("en");
   const [masters, setMasters] = useState<MasterBundle>(EMPTY_MASTERS);
-  const [offlineCount, setOfflineCount] = useState(getOfflineQueue().length);
+  const [offlineCount, setOfflineCount] = useState(0);
+  const [legacyOfflineCount, setLegacyOfflineCount] = useState(getLegacyOfflineQueue().length);
+  const [reviewLegacy, setReviewLegacy] = useState(false);
+  const userId = useRef<number | null>(null);
+  userId.current = user?.id ?? null;
   const [curPwd, setCurPwd] = useState("");
   const [newPwd, setNewPwd] = useState("");
   const [pwdErr, setPwdErr] = useState("");
@@ -55,22 +62,37 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (!getToken()) {
+    const sessionToken = getToken();
+    if (!sessionToken) {
       setCheckingAuth(false);
       return;
     }
+    setCheckingAuth(true); setAuthError("");
+    let active = true;
     apiFetch<AuthUser>("/api/v1/auth/me")
-      .then((u) => {
+      .then(async (u) => {
+        if (!active || getToken() !== sessionToken) return;
         setUser(u);
-        return loadMasters();
+        setOfflineCount(getOfflineQueue(String(u.id)).length);
+        try { await loadMasters(); }
+        catch { if (active && getToken() === sessionToken) setAccessError("Signed in, but Master data could not be loaded. Select Refresh access to try again."); }
       })
-      .catch(() => setToken(null))
-      .finally(() => setCheckingAuth(false));
-  }, []);
+      .catch((error) => {
+        if (!active || getToken() !== sessionToken) return;
+        if (error?.status === 401) setToken(null);
+        setAuthError(error instanceof Error ? error.message : "Could not check your saved session.");
+      })
+      .finally(() => { if (active) setCheckingAuth(false); });
+    return () => { active = false; };
+  }, [authAttempt, loadMasters]);
 
   const handleLogin = async (u: AuthUser) => {
+    const token = getToken();
     setUser(u);
-    await loadMasters();
+    setOfflineCount(getOfflineQueue(String(u.id)).length);
+    setAuthError(""); setAccessError("");
+    try { await loadMasters(); }
+    catch { if (getToken() === token) setAccessError("Signed in, but Master data could not be loaded. Select Refresh access to try again."); }
   };
 
   const handleLogout = () => {
@@ -79,6 +101,8 @@ export default function App() {
     setMasters(EMPTY_MASTERS);
     setActiveTab("dashboard");
     setAccessError("");
+    setAuthError("");
+    setOfflineCount(0); setReviewLegacy(false);
   };
 
   const handleRefreshAccess = async () => {
@@ -94,7 +118,7 @@ export default function App() {
       setAccessVersion((value) => value + 1);
       setActiveTab((tab) => freshUser.role === "ADMIN" || tab === "dashboard" || freshUser.module_permissions.includes(tab) ? tab : "dashboard");
     } catch (error) {
-      setAccessError(error instanceof Error ? error.message : "Could not refresh access. Try again.");
+      if (getToken() === token) setAccessError(error instanceof Error ? error.message : "Could not refresh access. Try again.");
     } finally {
       setRefreshingAccess(false);
     }
@@ -117,8 +141,10 @@ export default function App() {
   };
 
   const handleSyncOffline = async () => {
+    const token = getToken();
     const res = await syncOfflineQueue();
-    setOfflineCount(getOfflineQueue().length);
+    if (token !== getToken()) return;
+    setOfflineCount(getOfflineQueue(String(user?.id)).length);
     if (res.conflicts.length > 0) {
       alert(`Synced ${res.synced} item(s). Conflicts:\n${res.conflicts.join("\n")}`);
     } else {
@@ -131,7 +157,14 @@ export default function App() {
   }
 
   if (!user) {
-    return <LoginPage onLoginSuccess={handleLogin} />;
+    if (authError && getToken()) return <div className="min-h-screen flex items-center justify-center bg-slate-100 p-4">
+      <section className="max-w-md rounded-xl border bg-white p-6 space-y-3">
+        <h1 className="font-bold">Could not check your saved session</h1><p role="alert" className="text-sm text-red-700">{authError}</p>
+        <button type="button" className="touch-btn bg-fci-700 text-white text-sm" onClick={() => setAuthAttempt((value) => value + 1)}>Retry saved session</button>
+        <button type="button" className="touch-btn border text-sm ml-2" onClick={handleLogout}>Sign in again</button>
+      </section>
+    </div>;
+    return <>{authError && <p role="alert" className="p-3 text-sm text-red-700">{authError}</p>}<LoginPage onLoginSuccess={handleLogin} /></>;
   }
 
   if (user.must_change_password) {
@@ -163,9 +196,18 @@ export default function App() {
       refreshingAccess={refreshingAccess}
     >
       {accessError && <p role="alert" className="mb-4 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">{accessError}</p>}
+      {legacyOfflineCount > 0 && <div className="mb-4 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+        Older offline drafts are preserved on this device and need an administrator to confirm their original account before syncing.
+        {user.role === "ADMIN" && <button type="button" className="ml-2 underline" onClick={() => setReviewLegacy(true)}>Review older drafts</button>}
+      </div>}
+      {reviewLegacy && user.role === "ADMIN" && <LegacyOfflineReview onClose={() => setReviewLegacy(false)} onChanged={() => {
+        setLegacyOfflineCount(getLegacyOfflineQueue().length); setOfflineCount(getOfflineQueue(String(user.id)).length);
+      }} />}
       {activeTab === "dashboard" && <DashboardPage user={user} masters={masters} lang={lang} />}
       {activeTab === "receipt" && (
-        <OperationsPage key={`RECEIPT-${accessVersion}`} onRefreshMasters={loadMasters} kind="RECEIPT" user={user} masters={masters} lang={lang} onOfflineQueued={() => setOfflineCount(getOfflineQueue().length)} />
+        <OperationsPage key={`RECEIPT-${accessVersion}`} onRefreshMasters={loadMasters} kind="RECEIPT" user={user} masters={masters} lang={lang} onOfflineQueued={() => {
+          if (userId.current === user.id) setOfflineCount(getOfflineQueue(String(user.id)).length);
+        }} />
       )}
       {activeTab === "issue" && (
         <DailyIssuePage key={`ISSUE-${accessVersion}`} user={user} masters={masters} onRefreshMasters={loadMasters} />

@@ -93,6 +93,8 @@ def generate_bill(
 
 
 def _generate_bill(payload: BillGenerateRequest, request: Request, admin: User, db: Session, source: str | None = None):
+    if payload.billing_period_from > payload.billing_period_to:
+        raise HTTPException(400, "The billing period start must be on or before its end.")
     if payload.idempotency_key:
         existing = db.query(Bill).filter(Bill.idempotency_key == payload.idempotency_key).first()
         if existing:
@@ -108,6 +110,8 @@ def _generate_bill(payload: BillGenerateRequest, request: Request, admin: User, 
         raise HTTPException(status_code=404, detail="One or more selected workslips were not found.")
 
     for ws in workslips:
+        if ws.depot_id != payload.depot_id:
+            raise HTTPException(400, f"Workslip {ws.workslip_number} does not belong to the selected depot.")
         if ws.contractor_id != payload.contractor_id or ws.contract_id != payload.contract_id:
             raise HTTPException(status_code=400, detail=f"Workslip {ws.workslip_number} does not belong to the selected contractor/contract.")
         if ws.status != "APPROVED":
@@ -323,13 +327,20 @@ def transition_bill_status(
     admin: User = Depends(require_admin),
     db: Session = Depends(get_db),
 ):
-    bill = db.query(Bill).filter(Bill.id == bill_id).first()
+    bill = db.query(Bill).filter(Bill.id == bill_id).populate_existing().with_for_update().first()
     if not bill:
         raise HTTPException(status_code=404, detail="Bill not found.")
-    new_status = payload.status.upper()
+    new_status = payload.status.strip().upper()
     valid = {"DRAFT", "UNDER_VERIFICATION", "RETURNED", "APPROVED", "SUBMITTED_FOR_PAYMENT", "PARTIALLY_PAID", "PAID", "CANCELLED"}
     if new_status not in valid:
         raise HTTPException(status_code=400, detail="Invalid bill status.")
+    if new_status in {"PARTIALLY_PAID", "PAID"} and new_status != bill.status:
+        raise HTTPException(409, "Payment status is calculated from recorded payments. Record the payment instead.")
+    if bill.status == "CANCELLED" and new_status != "CANCELLED":
+        raise HTTPException(409, "A cancelled bill cannot be reopened. Generate a new bill from eligible approved workslips.")
+    has_payments = Decimal(str(bill.paid_amount)) > 0 or db.query(Payment.id).filter_by(bill_id=bill.id).first() is not None
+    if (has_payments or bill.status in {"PARTIALLY_PAID", "PAID"}) and new_status != bill.status:
+        raise HTTPException(409, "This bill has recorded payments. Reconcile those payments before changing its status or releasing its workslips.")
 
     prev = {"status": bill.status}
     bill.status = new_status
@@ -369,9 +380,17 @@ def record_payment(
     admin: User = Depends(require_admin),
     db: Session = Depends(get_db),
 ):
-    bill = db.query(Bill).filter(Bill.id == bill_id).first()
+    bill = db.query(Bill).filter(Bill.id == bill_id).populate_existing().with_for_update().first()
     if not bill:
         raise HTTPException(status_code=404, detail="Bill not found.")
+    reference = payload.payment_reference.strip()
+    if len(reference) < 2:
+        raise HTTPException(422, "Enter a payment reference.")
+    previous = db.query(Payment).filter(Payment.bill_id == bill.id, Payment.payment_reference == reference).first()
+    if previous:
+        if previous.amount != payload.amount or previous.payment_date != payload.payment_date or previous.payment_mode != payload.payment_mode:
+            raise HTTPException(409, "This payment reference was already used with different payment details.")
+        return {**_serialize_bill(bill), "payment_id": previous.id, "deduplicated": True}
     if bill.status in ("DRAFT", "UNDER_VERIFICATION", "RETURNED", "CANCELLED"):
         raise HTTPException(status_code=400, detail=f"Cannot record payment on bill with status '{bill.status}'. Approve bill first.")
     remaining = Decimal(str(bill.net_payable_amount)) - Decimal(str(bill.paid_amount))
@@ -381,7 +400,7 @@ def record_payment(
         bill_id=bill.id,
         payment_date=payload.payment_date,
         amount=payload.amount,
-        payment_reference=payload.payment_reference,
+        payment_reference=reference,
         payment_mode=payload.payment_mode,
         remarks=payload.remarks,
         recorded_by_id=admin.id,

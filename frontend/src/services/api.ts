@@ -11,6 +11,17 @@ export function setToken(token: string | null): void {
   else localStorage.removeItem(TOKEN_KEY);
 }
 
+export class ApiError extends Error {
+  constructor(message: string, public status: number) { super(message); }
+}
+
+function tokenOwner(token: string | null): string | null {
+  try {
+    const payload = JSON.parse(atob((token || "").split(".")[1].replace(/-/g, "+").replace(/_/g, "/")));
+    return /^\d+$/.test(String(payload.sub)) ? String(payload.sub) : null;
+  } catch { return null; }
+}
+
 export async function apiFetch<T = any>(
   path: string,
   options: RequestInit & { queueOfflineOnFail?: boolean; offlineLabel?: string } = {}
@@ -30,11 +41,12 @@ export async function apiFetch<T = any>(
       let msg = `HTTP ${res.status}`;
       try {
         const err = await res.json();
-        msg = err.detail || JSON.stringify(err);
+        msg = typeof err.detail === "string" ? err.detail : Array.isArray(err.detail)
+          ? err.detail.map((entry: { msg?: string }) => entry.msg || "Invalid input").join("; ") : `Request failed (${res.status})`;
       } catch {
         // fallback
       }
-      throw new Error(msg);
+      throw new ApiError(msg, res.status);
     }
     const ct = res.headers.get("content-type") || "";
     if (ct.includes("application/json")) return (await res.json()) as T;
@@ -44,14 +56,16 @@ export async function apiFetch<T = any>(
       options.queueOfflineOnFail &&
       (options.method === "POST" || options.method === "PATCH") &&
       typeof options.body === "string" &&
-      !navigator.onLine
+      !(err instanceof ApiError) && !(err instanceof DOMException && err.name === "AbortError")
     ) {
+      const ownerId = tokenOwner(token);
+      if (!ownerId) throw new Error("Sign in before saving an offline draft.");
       enqueueOfflineItem({
         endpoint: path,
         method: options.method,
         payload: JSON.parse(options.body),
         label: options.offlineLabel || path,
-      });
+      }, ownerId);
       return { queuedOffline: true } as unknown as T;
     }
     throw err;
@@ -59,16 +73,23 @@ export async function apiFetch<T = any>(
 }
 
 export async function syncOfflineQueue(): Promise<{ synced: number; conflicts: string[] }> {
-  const queue = getOfflineQueue();
+  const sessionToken = getToken();
+  const ownerId = tokenOwner(sessionToken);
+  if (!ownerId) return { synced: 0, conflicts: ["Sign in to sync your own offline drafts."] };
+  const queue = getOfflineQueue(ownerId);
   let synced = 0;
   const conflicts: string[] = [];
   for (const item of queue) {
+    if (getToken() !== sessionToken) { conflicts.push("The signed-in account changed. Remaining drafts were kept."); break; }
+    if (!item.endpoint.startsWith("/api/v1/") || !["POST", "PATCH"].includes(item.method)) {
+      conflicts.push(`${item.label}: This draft needs administrator review.`); continue;
+    }
     try {
       await apiFetch(item.endpoint, {
         method: item.method,
         body: JSON.stringify(item.payload),
       });
-      removeOfflineItem(item.id);
+      removeOfflineItem(item.id, ownerId);
       synced += 1;
     } catch (e: any) {
       conflicts.push(`${item.label}: ${e?.message || "Sync failed"}`);

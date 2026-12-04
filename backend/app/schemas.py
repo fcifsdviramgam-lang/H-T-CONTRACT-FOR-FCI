@@ -309,9 +309,9 @@ class TruckTripCreate(BaseModel):
 class TruckTripUpdate(BaseModel):
     bags_loaded: Optional[int] = Field(default=None, ge=0)
     bags_unloaded: Optional[int] = Field(default=None, ge=0)
-    gross_weight_mt: Optional[Decimal] = None
-    tare_weight_mt: Optional[Decimal] = None
-    net_weight_mt: Optional[Decimal] = None
+    gross_weight_mt: Optional[Decimal] = Field(default=None, ge=0)
+    tare_weight_mt: Optional[Decimal] = Field(default=None, ge=0)
+    net_weight_mt: Optional[Decimal] = Field(default=None, ge=0)
     status: Optional[str] = None
     discrepancy_notes: Optional[str] = None
     remarks: Optional[str] = None
@@ -330,31 +330,32 @@ class HandlingTransactionCreate(BaseModel):
     godown_id: Optional[int] = None
     stack_number: Optional[str] = None
     gang_id: Optional[int] = None
-    labour_count: int = Field(default=0, ge=0)
+    labour_count: int = Field(default=0, ge=0, le=2147483647, strict=True)
     activity_type_id: int
-    planned_bags: int = Field(default=0, ge=0)
-    actual_bags: int = Field(ge=0)
-    weight_mt: Optional[Decimal] = Field(default=None, ge=0)
-    distance_km: Optional[Decimal] = Field(default=None, ge=0)
+    planned_bags: int = Field(default=0, ge=0, le=2147483647, strict=True)
+    actual_bags: int = Field(ge=0, le=2147483647, strict=True)
+    weight_mt: Optional[Decimal] = Field(default=None, ge=0, max_digits=14, decimal_places=4)
+    distance_km: Optional[Decimal] = Field(default=None, ge=0, max_digits=10, decimal_places=3)
     start_time: Optional[datetime] = None
     end_time: Optional[datetime] = None
     record_physical_movement: bool = False
-    damaged_bags: int = Field(default=0, ge=0)
+    damaged_bags: int = Field(default=0, ge=0, le=2147483647, strict=True)
     remarks: Optional[str] = None
-    idempotency_key: Optional[str] = None
+    idempotency_key: Optional[str] = Field(default=None, max_length=128)
 
 
 class HandlingTransactionUpdate(BaseModel):
-    actual_bags: Optional[int] = Field(default=None, ge=0)
-    weight_mt: Optional[Decimal] = Field(default=None, ge=0)
+    actual_bags: Optional[int] = Field(default=None, ge=0, le=2147483647, strict=True)
+    weight_mt: Optional[Decimal] = Field(default=None, ge=0, max_digits=14, decimal_places=4)
     remarks: Optional[str] = None
 
 
 class AuthorizedCorrectionRequest(BaseModel):
-    actual_bags: int = Field(ge=0)
-    weight_mt: Optional[Decimal] = Field(default=None, ge=0)
+    actual_bags: int = Field(ge=0, le=2147483647, strict=True)
+    weight_mt: Optional[Decimal] = Field(default=None, ge=0, max_digits=14, decimal_places=4)
     remarks: Optional[str] = None
-    reason: str = Field(min_length=5)
+    reason: str = Field(min_length=5, max_length=1000)
+    physical_entry_id: Optional[int] = Field(default=None, gt=0)
 
 
 class ApprovalActionRequest(BaseModel):
@@ -411,9 +412,9 @@ class BillStatusAction(BaseModel):
 
 class PaymentRecordRequest(BaseModel):
     payment_date: date
-    amount: Decimal = Field(gt=0)
-    payment_reference: str = Field(min_length=2)
-    payment_mode: str = "NEFT/RTGS"
+    amount: Decimal = Field(gt=0, max_digits=16, decimal_places=2)
+    payment_reference: str = Field(min_length=2, max_length=120)
+    payment_mode: str = Field(default="NEFT/RTGS", min_length=1, max_length=40)
     remarks: Optional[str] = None
 
 

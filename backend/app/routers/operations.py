@@ -6,7 +6,7 @@ from fastapi.responses import Response
 from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 from openpyxl import Workbook
 from app.database import get_db
 from app.models import (
@@ -42,6 +42,10 @@ from app.security import get_current_user, require_admin, enforce_depot_access, 
 from app.services.audit import write_audit_log
 from app.services.reconciliation import reconcile_wagon, reconcile_operation
 from app.services.dispatch_sheet import read_dispatch_sheet, UPLOAD_LIMIT
+from app.services.gang_work import cancel_allotment, release_gang_if_idle
+from app.services.operation_validation import validate_resources, validate_handling_replay
+from app.services.physical_stock import check_stock_capacity, entry_snapshot, resolve_stock_entry, stock_entries_for_transaction, sync_stock_entry
+from app.services.unfinished_work import unfinished_work
 
 router = APIRouter(prefix="/api/v1/operations", tags=["Operations (Receipt & Issue)"])
 
@@ -244,13 +248,14 @@ def get_operation_detail(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    op = db.query(Operation).filter(Operation.id == operation_id).first()
+    op = db.query(Operation).filter(Operation.id == operation_id).populate_existing().with_for_update().first()
     if not op:
         raise HTTPException(status_code=404, detail="Operation not found.")
     enforce_operation_access(current_user, op)
     recon = reconcile_operation(db, op)
     db.commit()
     data = _serialize_op(op)
+    data["unfinished_work"] = unfinished_work(db, op.id)
     data["reconciliation"] = recon
     return data
 
@@ -295,10 +300,10 @@ def create_wagon(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    op = db.query(Operation).filter(Operation.id == payload.operation_id).first()
+    op = db.query(Operation).filter(Operation.id == payload.operation_id).populate_existing().with_for_update().first()
     if not op:
         raise HTTPException(status_code=404, detail="Operation not found.")
-    enforce_operation_access(current_user, op)
+    enforce_operation_access(current_user, op, module=op.operation_kind.lower())
     if op.is_locked:
         raise HTTPException(status_code=403, detail="Operation is locked.")
 
@@ -536,7 +541,9 @@ def update_wagon(
     w = db.query(RailwayWagon).filter(RailwayWagon.id == wagon_id).first()
     if not w:
         raise HTTPException(status_code=404, detail="Wagon not found.")
-    enforce_operation_access(current_user, w.operation)
+    op = db.query(Operation).filter_by(id=w.operation_id).populate_existing().with_for_update().one()
+    w = db.query(RailwayWagon).filter_by(id=wagon_id).populate_existing().with_for_update().one()
+    enforce_operation_access(current_user, op, module=op.operation_kind.lower())
     if w.operation.is_locked or w.status == "VERIFIED":
         if not (current_user.role and current_user.role.code == "ADMIN"):
             raise HTTPException(status_code=403, detail="Verified/locked wagon cannot be modified by field user.")
@@ -598,13 +605,17 @@ def create_gang_allocation(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    op = db.query(Operation).filter(Operation.id == payload.operation_id).first()
+    op = db.query(Operation).filter(Operation.id == payload.operation_id).populate_existing().with_for_update().first()
     if not op:
         raise HTTPException(status_code=404, detail="Operation not found.")
-    enforce_operation_access(current_user, op)
+    enforce_operation_access(current_user, op, module=op.operation_kind.lower())
     enforce_operation_links(db, op, wagon_ids=payload.wagon_ids)
     if op.is_locked:
         raise HTTPException(status_code=403, detail="Operation is locked.")
+    validate_resources(db, op, gang_id=payload.gang_id, godown_id=payload.godown_id,
+        activity_type_id=payload.activity_type_id, planning=True)
+    for truck_id in set(payload.truck_ids):
+        validate_resources(db, op, truck_id=truck_id, planning=True)
 
     gang = db.query(LabourGang).filter(LabourGang.id == payload.gang_id).first()
     if not gang:
@@ -794,6 +805,10 @@ def update_gang_allocation(
     db: Session = Depends(get_db),
 ):
     """Updates actual bags/status on a gang assignment and automatically releases the gang to AVAILABLE when all assignments complete."""
+    if str(payload.get("status", "")).strip().upper() == "CANCELLED":
+        if payload.get("actual_bags") not in (None, 0):
+            raise HTTPException(400, "An unused allotment can be cancelled only before actual work is recorded.")
+        return cancel_allotment(db, current_user, request, assignment_id, payload.get("reason", ""))
     ga = db.query(GangAssignment).filter(GangAssignment.id == assignment_id).first()
     if not ga:
         raise HTTPException(status_code=404, detail="Gang assignment not found.")
@@ -805,6 +820,8 @@ def update_gang_allocation(
             raise HTTPException(403, "Access to this operation's work module is required.")
         if op.is_locked:
             raise HTTPException(403, "Operation is locked.")
+        if ga.status == "CANCELLED":
+            raise HTTPException(409, "A cancelled allotment cannot be reopened. Create a new allotment.")
         recorded = db.query(HandlingTransaction.id).filter_by(idempotency_key=f"{op.operation_kind.lower()}-gang-work:{ga.id}").first()
         if recorded and (("actual_bags" in payload and payload["actual_bags"] != ga.actual_bags)
             or (payload.get("status") and str(payload["status"]).upper() != ga.status)):
@@ -836,14 +853,9 @@ def update_gang_allocation(
             ga.completion_time = datetime.utcnow()
 
     db.flush()
-    remaining_active = (
-        db.query(GangAssignment)
-        .filter(GangAssignment.gang_id == ga.gang_id, GangAssignment.status.in_(["ASSIGNED", "IN_PROGRESS"]))
-        .count()
-    )
-    gang = db.query(LabourGang).filter(LabourGang.id == ga.gang_id).first()
-    if gang and remaining_active == 0:
-        gang.availability_status = "AVAILABLE"
+    gang = db.query(LabourGang).filter(LabourGang.id == ga.gang_id).with_for_update().first()
+    if gang:
+        release_gang_if_idle(db, gang)
 
     write_audit_log(
         db,
@@ -888,7 +900,7 @@ def live_operation_monitor(operation_id: int, current_user: User = Depends(get_c
             "activity_code": act.code if act else "",
             "planned_bags": a.planned_bags,
             "actual_bags": actual_bags,
-            "balance_bags": max(0, a.planned_bags - actual_bags),
+            "balance_bags": 0 if a.status == "CANCELLED" else max(0, a.planned_bags - actual_bags),
             "start_time": a.start_time.isoformat() if a.start_time else None,
             "completion_time": a.completion_time.isoformat() if a.completion_time else None,
             "status": a.status,
@@ -903,7 +915,10 @@ def list_operation_transactions(operation_id: int, current_user: User = Depends(
     if not op:
         raise HTTPException(status_code=404, detail="Operation not found.")
     enforce_operation_access(current_user, op)
-    txns = db.query(HandlingTransaction).filter(HandlingTransaction.operation_id == operation_id).order_by(HandlingTransaction.id.desc()).all()
+    txns = db.query(HandlingTransaction).options(joinedload(HandlingTransaction.physical_movement),
+        joinedload(HandlingTransaction.activity_type), joinedload(HandlingTransaction.gang),
+        joinedload(HandlingTransaction.wagon), joinedload(HandlingTransaction.truck)).filter(
+        HandlingTransaction.operation_id == operation_id).order_by(HandlingTransaction.id.desc()).all()
     return [
         {
             "id": t.id,
@@ -929,6 +944,7 @@ def list_operation_transactions(operation_id: int, current_user: User = Depends(
             "weight_mt": str(t.weight_mt),
             "distance_km": str(t.distance_km) if t.distance_km is not None else None,
             "is_physical_stock_event": t.is_physical_stock_event,
+            "physical_entry_id": t.physical_movement.id if t.physical_movement else None,
             "approval_status": t.approval_status,
             "is_locked": t.is_locked,
             "version": t.version,
@@ -945,22 +961,26 @@ def create_handling_transaction(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    op = db.query(Operation).filter(Operation.id == payload.operation_id).first()
+    op = db.query(Operation).filter(Operation.id == payload.operation_id).populate_existing().with_for_update().first()
     if not op:
         raise HTTPException(status_code=404, detail="Operation not found.")
-    enforce_operation_access(current_user, op)
+    enforce_operation_access(current_user, op, module=op.operation_kind.lower())
     enforce_operation_links(db, op, wagon_ids=[payload.wagon_id] if payload.wagon_id is not None else [], truck_trip_id=payload.truck_trip_id)
-    if op.is_locked:
-        raise HTTPException(status_code=403, detail="Operation is locked.")
-
     if payload.idempotency_key:
         existing = db.query(HandlingTransaction).filter(HandlingTransaction.idempotency_key == payload.idempotency_key).first()
         if existing:
+            validate_handling_replay(existing, payload)
             return {"id": existing.id, "transaction_code": existing.transaction_code, "deduplicated": True}
+    if op.is_locked:
+        raise HTTPException(status_code=403, detail="Operation is locked.")
+    validate_resources(db, op, gang_id=payload.gang_id, truck_id=payload.truck_id,
+        godown_id=payload.godown_id, activity_type_id=payload.activity_type_id)
 
     commodity = db.query(Commodity).filter(Commodity.id == op.commodity_id).first()
     bag_kg = commodity.default_bag_weight_kg if commodity else Decimal("50.000")
     weight_mt = payload.weight_mt if payload.weight_mt is not None else (Decimal(payload.actual_bags) * bag_kg / Decimal("1000")).quantize(Decimal("0.0001"))
+    if payload.record_physical_movement:
+        check_stock_capacity(db, op.id, payload.actual_bags, weight_mt)
 
     txn = HandlingTransaction(
         transaction_code=_next_txn_code(db, payload.transaction_date),
@@ -999,6 +1019,7 @@ def create_handling_transaction(
 
     if payload.record_physical_movement:
         pm = PhysicalMovement(
+            handling_transaction_id=txn.id,
             operation_id=op.id,
             movement_kind=op.operation_kind,
             movement_date=payload.transaction_date,
@@ -1057,15 +1078,19 @@ def update_handling_transaction(
     txn = db.query(HandlingTransaction).filter(HandlingTransaction.id == txn_id).first()
     if not txn:
         raise HTTPException(status_code=404, detail="Transaction not found.")
-    enforce_operation_access(current_user, txn.operation)
+    op = db.query(Operation).filter_by(id=txn.operation_id).populate_existing().with_for_update().one()
+    txn = db.query(HandlingTransaction).filter_by(id=txn_id).populate_existing().with_for_update().one()
+    enforce_operation_access(current_user, op, module=op.operation_kind.lower())
 
-    if txn.is_locked or txn.approval_status in ("VERIFIED", "APPROVED"):
+    if op.is_locked or txn.is_locked or txn.approval_status in ("VERIFIED", "APPROVED"):
         raise HTTPException(
             status_code=403,
             detail="Approved or locked handling transactions cannot be modified directly. Administrator must use the authorized correction workflow with a recorded reason.",
         )
 
-    prev = {"actual_bags": txn.actual_bags, "weight_mt": str(txn.weight_mt), "remarks": txn.remarks}
+    stock = resolve_stock_entry(db, txn) if payload.actual_bags is not None or payload.weight_mt is not None else None
+    prev = {"actual_bags": txn.actual_bags, "weight_mt": str(txn.weight_mt), "remarks": txn.remarks,
+            "physical_entry": entry_snapshot(stock)}
     if payload.actual_bags is not None:
         txn.actual_bags = payload.actual_bags
         if payload.weight_mt is None:
@@ -1078,6 +1103,11 @@ def update_handling_transaction(
         txn.remarks = payload.remarks
     txn.version += 1
 
+    sync_stock_entry(db, txn, stock)
+    if txn.wagon:
+        reconcile_wagon(db, txn.wagon)
+    reconcile_operation(db, op)
+
     write_audit_log(
         db,
         user=current_user,
@@ -1085,7 +1115,7 @@ def update_handling_transaction(
         entity_type="HANDLING_TRANSACTION",
         entity_id=txn.id,
         previous_value=prev,
-        updated_value={"actual_bags": txn.actual_bags, "weight_mt": str(txn.weight_mt)},
+        updated_value={"actual_bags": txn.actual_bags, "weight_mt": str(txn.weight_mt), "physical_entry": entry_snapshot(stock)},
         ip_address=get_client_ip(request),
     )
     db.commit()
@@ -1103,7 +1133,7 @@ def verify_handling_transaction(
     txn = db.query(HandlingTransaction).filter(HandlingTransaction.id == txn_id).first()
     if not txn:
         raise HTTPException(status_code=404, detail="Transaction not found.")
-    act = payload.action.upper()
+    act = payload.action.strip().upper()
     if act not in ("VERIFIED", "APPROVED", "RETURNED", "CANCELLED"):
         raise HTTPException(status_code=400, detail="Invalid verification action.")
     prev = {"approval_status": txn.approval_status, "is_locked": txn.is_locked}
@@ -1131,6 +1161,21 @@ def verify_handling_transaction(
     return {"id": txn.id, "approval_status": txn.approval_status, "is_locked": txn.is_locked}
 
 
+@router.get("/transactions/{txn_id}/stock-entries")
+def transaction_stock_entries(txn_id: int, admin: User = Depends(require_admin), db: Session = Depends(get_db)):
+    txn = db.get(HandlingTransaction, txn_id)
+    if not txn:
+        raise HTTPException(404, "Transaction not found.")
+    if not txn.is_physical_stock_event:
+        return {"linked_id": None, "entries": []}
+    entries = stock_entries_for_transaction(db, txn).order_by(PhysicalMovement.id).all()
+    return {"linked_id": txn.physical_movement.id if txn.physical_movement else None, "entries": [
+        {"id": entry.id, "bags": entry.physical_bags, "weight_mt": str(entry.physical_weight_mt),
+         "created_at": entry.created_at.isoformat(), "recorded_by": db.get(User, entry.recorded_by_id).full_name,
+         "remarks": entry.remarks, "linked": entry.handling_transaction_id == txn.id}
+        for entry in entries if entry.handling_transaction_id in (None, txn.id)]}
+
+
 @router.post("/transactions/{txn_id}/authorize-correction")
 def authorize_transaction_correction(
     txn_id: int,
@@ -1144,6 +1189,9 @@ def authorize_transaction_correction(
     if not txn:
         raise HTTPException(status_code=404, detail="Transaction not found.")
 
+    op = db.query(Operation).filter_by(id=txn.operation_id).populate_existing().with_for_update().one()
+    txn = db.query(HandlingTransaction).filter_by(id=txn_id).populate_existing().with_for_update().one()
+
     already_workslipped = (
         db.query(func.coalesce(func.sum(WorkslipTransactionLink.included_bags), 0))
         .filter(WorkslipTransactionLink.handling_transaction_id == txn.id, WorkslipTransactionLink.is_active == True)
@@ -1155,7 +1203,12 @@ def authorize_transaction_correction(
             detail=f"Cannot reduce actual_bags to {payload.actual_bags}: {already_workslipped} bags are already included in an active workslip. Cancel or revise the workslip first.",
         )
 
+    if len(payload.reason.strip()) < 5:
+        raise HTTPException(422, "Enter a correction reason of at least 5 characters.")
+    stock = resolve_stock_entry(db, txn, payload.physical_entry_id)
+
     prev_snapshot = {
+        "physical_entry": entry_snapshot(stock),
         "actual_bags": txn.actual_bags,
         "weight_mt": str(txn.weight_mt),
         "remarks": txn.remarks,
@@ -1173,7 +1226,10 @@ def authorize_transaction_correction(
         txn.remarks = payload.remarks
     txn.version += 1
 
+    sync_stock_entry(db, txn, stock)
+
     updated_snapshot = {
+        "physical_entry": entry_snapshot(stock),
         "actual_bags": txn.actual_bags,
         "weight_mt": str(txn.weight_mt),
         "remarks": txn.remarks,
@@ -1258,17 +1314,23 @@ def operation_workflow_action(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    op = db.query(Operation).filter(Operation.id == operation_id).first()
+    op = db.query(Operation).filter(Operation.id == operation_id).populate_existing().with_for_update().first()
     if not op:
         raise HTTPException(status_code=404, detail="Operation not found.")
-    enforce_operation_access(current_user, op)
+    enforce_operation_access(current_user, op, module=op.operation_kind.lower())
 
-    act = payload.action.upper()
+    act = payload.action.strip().upper()
+    if act not in {"SUBMITTED", "VERIFIED", "APPROVED", "RETURNED", "LOCKED"}:
+        raise HTTPException(400, "Choose Submit, Verify, Approve, Return or Lock for this operation.")
     is_admin = bool(current_user.role and current_user.role.code == "ADMIN")
     if act in ("VERIFIED", "APPROVED", "RETURNED", "LOCKED") and not is_admin:
         raise HTTPException(status_code=403, detail="Only Administrator can verify, approve, return, or lock operations.")
     if op.is_locked and not is_admin:
         raise HTTPException(status_code=403, detail="Operation is already locked/approved and cannot be modified by a field user.")
+    if act in {"SUBMITTED", "VERIFIED", "APPROVED", "LOCKED"}:
+        pending = unfinished_work(db, op.id)
+        if any(pending.values()):
+            raise HTTPException(409, f"{pending['gang_allotments']} gang allotment(s) and {pending['truck_trips']} truck trip(s) are unfinished. Record actual work, cancel unused allotments and finish active trips before submitting or approving.")
 
     prev = {"status": op.status, "is_locked": op.is_locked}
     op.status = act

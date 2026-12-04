@@ -535,6 +535,7 @@ class PhysicalMovement(Base):
     __tablename__ = "physical_movements"
 
     id = Column(Integer, primary_key=True, index=True)
+    handling_transaction_id = Column(Integer, ForeignKey("handling_transactions.id", ondelete="SET NULL"), nullable=True, unique=True, index=True)
     operation_id = Column(Integer, ForeignKey("operations.id", ondelete="CASCADE"), nullable=False, index=True)
     movement_kind = Column(String(20), nullable=False)  # RECEIPT, ISSUE
     movement_date = Column(Date, nullable=False, index=True)
@@ -551,6 +552,8 @@ class PhysicalMovement(Base):
     remarks = Column(Text, nullable=True)
     recorded_by_id = Column(Integer, ForeignKey("users.id"), nullable=False)
     created_at = Column(DateTime, default=utcnow, nullable=False)
+
+    handling_transaction = relationship("HandlingTransaction", back_populates="physical_movement", foreign_keys=[handling_transaction_id])
 
     __table_args__ = (
         CheckConstraint("physical_bags >= 0", name="ck_phys_bags_nonneg"),
@@ -612,6 +615,8 @@ class HandlingTransaction(Base):
     wagon = relationship("RailwayWagon")
     truck = relationship("Truck")
     gang = relationship("LabourGang")
+    physical_movement = relationship("PhysicalMovement", back_populates="handling_transaction", uselist=False,
+                                     foreign_keys="PhysicalMovement.handling_transaction_id")
     revisions = relationship("HandlingTransactionRevision", back_populates="transaction", cascade="all, delete-orphan")
 
 

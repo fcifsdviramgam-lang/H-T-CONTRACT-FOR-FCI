@@ -15,18 +15,18 @@ from app.schemas import TruckCreate, TruckTripCreate, TruckTripUpdate
 from app.security import get_current_user, get_allowed_depot_ids, enforce_operation_access, enforce_operation_links, get_client_ip, require_admin
 from app.services.audit import write_audit_log
 from app.services.reconciliation import reconcile_wagon
+from app.services.operation_validation import validate_resources, validate_trip_replay
+from app.services.unfinished_work import ACTIVE_TRIP_STATUSES
 
 router = APIRouter(prefix="/api/v1/trucks", tags=["Truck & Trip Management"])
 
-ACTIVE_TRIP_STATUSES = {
-    "ASSIGNED",
-    "WAITING_FOR_LOADING",
-    "LOADING_IN_PROGRESS",
-    "LOADED",
-    "IN_TRANSIT",
-    "WAITING_FOR_UNLOADING",
-    "UNLOADING_IN_PROGRESS",
-}
+def _refresh_truck_status(db: Session, truck: Truck):
+    if not truck.is_active or truck.status == "UNAVAILABLE":
+        truck.status = "UNAVAILABLE"
+        return
+    active = db.query(TruckTrip).filter(TruckTrip.truck_id == truck.id,
+        TruckTrip.status.in_(ACTIVE_TRIP_STATUSES)).order_by(TruckTrip.id.desc()).first()
+    truck.status = active.status if active else "AVAILABLE"
 
 
 @router.get("")
@@ -244,20 +244,32 @@ def list_trips(operation_id: int | None = None, truck_id: int | None = None, cur
 
 @router.post("/trips", status_code=201)
 def create_truck_trip(payload: TruckTripCreate, request: Request, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    op = db.query(Operation).filter(Operation.id == payload.operation_id).first()
+    op = db.query(Operation).filter(Operation.id == payload.operation_id).populate_existing().with_for_update().first()
     if not op:
         raise HTTPException(status_code=404, detail="Operation not found.")
-    enforce_operation_access(current_user, op)
+    enforce_operation_access(current_user, op, module="truck")
     enforce_operation_links(db, op, wagon_ids=[payload.wagon_id] if payload.wagon_id is not None else [])
 
-    truck = db.query(Truck).filter(Truck.id == payload.truck_id).first()
+    truck = db.query(Truck).filter(Truck.id == payload.truck_id).with_for_update().first()
     if not truck:
         raise HTTPException(status_code=404, detail="Truck not found.")
 
     if payload.idempotency_key:
         existing = db.query(TruckTrip).filter(TruckTrip.idempotency_key == payload.idempotency_key).first()
         if existing:
+            validate_trip_replay(existing, payload)
             return {"id": existing.id, "trip_number": existing.trip_number, "deduplicated": True}
+    if op.is_locked:
+        raise HTTPException(403, "The operation is locked. Return it for correction before adding trips.")
+    validate_resources(db, op, truck_id=payload.truck_id, godown_id=payload.godown_id,
+        gang_id=payload.loading_gang_id, planning=True)
+    validate_resources(db, op, gang_id=payload.unloading_gang_id, planning=True)
+    if payload.commodity_id != op.commodity_id:
+        raise HTTPException(400, "The trip commodity must match its operation.")
+    if payload.status.upper() not in ACTIVE_TRIP_STATUSES | {"TRIP_COMPLETED", "CANCELLED"}:
+        raise HTTPException(400, "Select a valid truck trip status.")
+    if payload.gross_weight_mt is not None and payload.tare_weight_mt is not None and payload.gross_weight_mt < payload.tare_weight_mt:
+        raise HTTPException(400, "Gross weight cannot be less than tare weight.")
 
     # Prevent conflicting active trip for the same truck
     active_trip = (
@@ -310,8 +322,8 @@ def create_truck_trip(payload: TruckTripCreate, request: Request, current_user: 
         idempotency_key=payload.idempotency_key,
     )
     db.add(trip)
-    truck.status = "AVAILABLE" if trip.status == "TRIP_COMPLETED" else trip.status
     db.flush()
+    _refresh_truck_status(db, truck)
 
     if payload.wagon_id:
         w = db.query(RailwayWagon).filter(RailwayWagon.id == payload.wagon_id).first()
@@ -329,8 +341,20 @@ def update_truck_trip(trip_id: int, payload: TruckTripUpdate, request: Request, 
     if not trip:
         raise HTTPException(status_code=404, detail="Truck trip not found.")
     if trip.operation:
-        enforce_operation_access(current_user, trip.operation)
-        enforce_operation_links(db, trip.operation, wagon_ids=[trip.wagon_id] if trip.wagon_id is not None else [])
+        op = db.query(Operation).filter_by(id=trip.operation_id).populate_existing().with_for_update().one()
+        trip = db.query(TruckTrip).filter_by(id=trip_id).populate_existing().with_for_update().one()
+        enforce_operation_access(current_user, op, module="truck")
+        enforce_operation_links(db, op, wagon_ids=[trip.wagon_id] if trip.wagon_id is not None else [])
+        if op.is_locked:
+            raise HTTPException(403, "The operation is locked. Return it for correction before editing trips.")
+    if payload.status is not None and payload.status.upper() not in ACTIVE_TRIP_STATUSES | {"TRIP_COMPLETED", "CANCELLED"}:
+        raise HTTPException(400, "Select a valid truck trip status.")
+    gross = payload.gross_weight_mt if payload.gross_weight_mt is not None else trip.gross_weight_mt
+    tare = payload.tare_weight_mt if payload.tare_weight_mt is not None else trip.tare_weight_mt
+    if gross is not None and tare is not None and gross < tare:
+        raise HTTPException(400, "Gross weight cannot be less than tare weight.")
+    previous = {"bags_loaded": trip.bags_loaded, "bags_unloaded": trip.bags_unloaded,
+                "status": trip.status, "net_weight_mt": str(trip.net_weight_mt)}
 
     if payload.bags_loaded is not None:
         trip.bags_loaded = payload.bags_loaded
@@ -347,18 +371,21 @@ def update_truck_trip(trip_id: int, payload: TruckTripUpdate, request: Request, 
         trip.net_weight_mt = max(Decimal("0.0000"), Decimal(str(trip.gross_weight_mt)) - Decimal(str(trip.tare_weight_mt)))
     if payload.status is not None:
         trip.status = payload.status.upper()
-        if trip.truck:
-            trip.truck.status = "AVAILABLE" if trip.status == "TRIP_COMPLETED" else trip.status
     if payload.discrepancy_notes is not None:
         trip.discrepancy_notes = payload.discrepancy_notes
     if payload.remarks is not None:
         trip.remarks = payload.remarks
 
     db.flush()
+    if trip.truck:
+        _refresh_truck_status(db, trip.truck)
     if trip.wagon_id:
         w = db.query(RailwayWagon).filter(RailwayWagon.id == trip.wagon_id).first()
         if w:
             reconcile_wagon(db, w)
+    write_audit_log(db, user=current_user, action="TRUCK_TRIP_UPDATED", entity_type="TRUCK_TRIP", entity_id=trip.id,
+        previous_value=previous, updated_value={"bags_loaded": trip.bags_loaded, "bags_unloaded": trip.bags_unloaded,
+        "status": trip.status, "net_weight_mt": str(trip.net_weight_mt)}, ip_address=get_client_ip(request))
     db.commit()
     return {"id": trip.id, "trip_number": trip.trip_number, "balance_bags": trip.balance_bags, "net_weight_mt": str(trip.net_weight_mt) if trip.net_weight_mt is not None else None, "status": trip.status}
 

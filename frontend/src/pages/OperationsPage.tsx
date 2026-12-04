@@ -1,5 +1,7 @@
 import { ReceiptWagonAssignment } from "../components/ReceiptWagonAssignment";
 import { ReceiptGangWorkDone, type ReceiptGangWork } from "../components/ReceiptGangWorkDone";
+import { CancelAllotmentForm } from "../components/CancelAllotmentForm";
+import { TransactionCorrectionForm } from "../components/TransactionCorrectionForm";
 import React, { useEffect, useRef, useState } from "react";
 import { Plus, Repeat, CheckCircle2, Activity } from "lucide-react";
 import { apiFetch } from "../services/api";
@@ -36,6 +38,10 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({ kind, user, mast
   const [txns, setTxns] = useState<any[]>([]);
   const [liveRows, setLiveRows] = useState<any[]>([]);
   const [receiptWork, setReceiptWork] = useState<ReceiptGangWork | null>(null);
+  const [cancelWork, setCancelWork] = useState<ReceiptGangWork | null>(null);
+  const [correctionTxn, setCorrectionTxn] = useState<any | null>(null);
+  const pendingTrips = selectedOp?.unfinished_work?.truck_trips ?? 0;
+  const pendingAllotments = liveRows.filter((row) => ["ASSIGNED", "IN_PROGRESS"].includes(row.status)).length;
   const [gangs, setGangs] = useState<any[]>([]);
   const [trucks, setTrucks] = useState<any[]>([]);
   const [msg, setMsg] = useState("");
@@ -104,6 +110,7 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({ kind, user, mast
   const [recordPhysical, setRecordPhysical] = useState(false);
   const [savingHandling, setSavingHandling] = useState(false);
   const handlingPending = useRef(false);
+  const handlingRequestKey = useRef("");
 
   // Gang Allocation Workbench (Multi-Wagon / Multi-Truck)
   const [allocGangId, setAllocGangId] = useState("");
@@ -124,7 +131,7 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({ kind, user, mast
   };
 
   const loadSelected = async (opId: number) => {
-    if (selectedOp?.id !== opId) setReceiptWork(null);
+    if (selectedOp?.id !== opId) { handlingRequestKey.current = ""; setReceiptWork(null); setCancelWork(null); setCorrectionTxn(null); }
     const [detail, wList, txList, live] = await Promise.all([
       apiFetch<any>(`/api/v1/operations/${opId}`),
       apiFetch<any[]>(`/api/v1/operations/${opId}/wagons`),
@@ -248,6 +255,7 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({ kind, user, mast
     setSavingHandling(true);
     setErr("");
     const payload = {
+      idempotency_key: handlingRequestKey.current ||= `handling-${crypto.randomUUID()}`,
       operation_id: selectedOp.id,
       transaction_date: new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Kolkata",
         year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date()),
@@ -261,7 +269,7 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({ kind, user, mast
       actual_bags: Number(txnBags || 0),
       record_physical_movement: recordPhysical,
     };
-    saveLastQuickSelection({ txnWagonId, txnTruckId, txnGangId, txnActivityId, txnSource, txnDest });
+    saveLastQuickSelection({ txnWagonId, txnTruckId, txnGangId, txnActivityId, txnSource, txnDest }, String(user.id));
     try {
       const r = await apiFetch<any>("/api/v1/operations/transactions", {
         method: "POST",
@@ -271,6 +279,7 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({ kind, user, mast
       });
       setTxnBags("");
       setRecordPhysical(false);
+      handlingRequestKey.current = "";
       if (r.queuedOffline) {
         setMsg("Saved offline to queue — will sync when internet returns.");
         onOfflineQueued();
@@ -287,7 +296,7 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({ kind, user, mast
   };
 
   const repeatLast = () => {
-    const last = getLastQuickSelection();
+    const last = getLastQuickSelection(String(user.id));
     if (!last) return;
     setRecordPhysical(false);
     if (last.txnWagonId) setTxnWagonId(String(last.txnWagonId));
@@ -344,22 +353,8 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({ kind, user, mast
     }
   };
 
-  const authorizeCorrection = async (tx: any) => {
-    const newBags = window.prompt(`New actual bags for ${tx.transaction_code} (current: ${tx.actual_bags}):`, String(tx.actual_bags));
-    if (!newBags) return;
-    const reason = window.prompt("Mandatory reason for authorized correction (min 5 chars):");
-    if (!reason) return;
-    setErr("");
-    try {
-      await apiFetch(`/api/v1/operations/transactions/${tx.id}/authorize-correction`, {
-        method: "POST",
-        body: JSON.stringify({ actual_bags: Number(newBags), reason }),
-      });
-      setMsg(`Authorized correction recorded on ${tx.transaction_code}.`);
-      if (selectedOp) await loadSelected(selectedOp.id);
-    } catch (e: any) {
-      setErr(e.message);
-    }
+  const authorizeCorrection = (tx: any) => {
+    setErr(""); setCorrectionTxn(tx);
   };
 
   const handleWorkflow = async (action: string) => {
@@ -534,7 +529,7 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({ kind, user, mast
           {ops.map((o) => (
             <button
               key={o.id}
-              disabled={receiptWork !== null}
+              disabled={receiptWork !== null || cancelWork !== null || correctionTxn !== null}
               onClick={() => loadSelected(o.id)}
               className={`text-left p-3 rounded-xl border transition ${
                 selectedOp?.id === o.id ? "border-fci-600 bg-fci-50" : "border-slate-200 hover:bg-slate-50"
@@ -583,10 +578,10 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({ kind, user, mast
               </details>
             </div>
             <div className="flex flex-wrap gap-2">
-              <button onClick={() => handleWorkflow("SUBMITTED")} className="touch-btn bg-sky-600 text-white text-xs">Submit to Admin</button>
+              <button disabled={selectedOp.is_locked || (pendingAllotments > 0 || pendingTrips > 0) || receiptWork !== null || cancelWork !== null || correctionTxn !== null} onClick={() => handleWorkflow("SUBMITTED")} className="touch-btn bg-sky-600 text-white text-xs">Submit to Admin</button>
               {user.role === "ADMIN" && (
                 <>
-                  <button onClick={() => handleWorkflow("APPROVED")} className="touch-btn bg-emerald-700 text-white text-xs flex items-center gap-1">
+                  <button disabled={(pendingAllotments > 0 || pendingTrips > 0) || receiptWork !== null || cancelWork !== null || correctionTxn !== null} onClick={() => handleWorkflow("APPROVED")} className="touch-btn bg-emerald-700 text-white text-xs flex items-center gap-1">
                     <CheckCircle2 className="w-4 h-4" /> Verify &amp; Approve
                   </button>
                   <button onClick={() => handleWorkflow("RETURNED")} className="touch-btn bg-amber-600 text-white text-xs">Return for Correction</button>
@@ -645,6 +640,11 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({ kind, user, mast
             <ReceiptWagonAssignment key={`${kind}-${selectedOp.id}`} kind={kind} operation={selectedOp} wagons={wagons} gangs={gangs}
               trucks={trucks} activities={filteredActivities} onAssigned={() => loadSelected(selectedOp.id)} />
             {kind === "RECEIPT" && <p className="text-sm text-slate-600">Select a wagon, gang, work activity and allotted bags. After the gang finishes, choose Record work done for that allotment below.</p>}
+            {pendingTrips > 0 && <p role="status" className="text-sm text-amber-800">{pendingTrips} truck trip(s) are still active. Finish them in Truck Management before submitting or approving.</p>}
+            {pendingAllotments > 0 && <p role="status" className="text-sm text-amber-800">{pendingAllotments} unfinished allotment(s). Record actual work or cancel unused allotments before submitting or approving.</p>}
+            {cancelWork && <CancelAllotmentForm key={cancelWork.id} assignment={cancelWork} onClose={() => setCancelWork(null)} onSaved={async () => {
+              await loadSelected(selectedOp.id); await loadList(); setCancelWork(null); setMsg("Unused allotment cancelled. No stock was changed.");
+            }} />}
             {receiptWork && <ReceiptGangWorkDone key={`${selectedOp.id}-${receiptWork.id}`} assignment={receiptWork} locked={selectedOp.is_locked}
               receiptDate={selectedOp.operation_date} onCancel={() => setReceiptWork(null)} onSaved={async () => {
                 await loadSelected(selectedOp.id); await loadList(); setReceiptWork(null); setMsg("Gang work recorded and allotment completed. Actual work is ready for administrator verification.");
@@ -693,8 +693,10 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({ kind, user, mast
                         </td>
                         <td className="p-2 border">
                           {!selectedOp.is_locked && (r.status === "ASSIGNED" || r.status === "IN_PROGRESS") && (
-                            <button onClick={() => kind === "RECEIPT" && r.wagon_number !== "-" ? setReceiptWork(r) : void completeAssignment(r)} className="px-2 py-1 rounded bg-emerald-700 text-white font-medium">{kind === "RECEIPT" && r.wagon_number !== "-" ? "Record work done" : "Complete"}</button>
+                            <button disabled={receiptWork !== null || cancelWork !== null || correctionTxn !== null} onClick={() => kind === "RECEIPT" && r.wagon_number !== "-" ? setReceiptWork(r) : void completeAssignment(r)} className="px-2 py-1 rounded bg-emerald-700 text-white font-medium">{kind === "RECEIPT" && r.wagon_number !== "-" ? "Record work done" : "Complete"}</button>
                           )}
+                          {!selectedOp.is_locked && ["ASSIGNED", "IN_PROGRESS"].includes(r.status) && r.actual_bags === 0 && <button type="button"
+                            disabled={receiptWork !== null || cancelWork !== null || correctionTxn !== null} onClick={() => setCancelWork(r)} className="px-2 py-1 rounded border font-medium">Cancel allotment</button>}
                         </td>
                       </tr>
                     ))}
@@ -741,6 +743,10 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({ kind, user, mast
           </form>
 
           {/* Recorded Transactions */}
+          {correctionTxn && user.role === "ADMIN" && <TransactionCorrectionForm key={correctionTxn.id} transaction={correctionTxn}
+            onClose={() => setCorrectionTxn(null)} onSaved={async () => {
+              await loadSelected(selectedOp.id); await loadList(); setCorrectionTxn(null); setMsg("Authorized correction saved with revision history.");
+            }} />}
           <div className="bg-white rounded-xl border border-slate-200 p-4">
             <h4 className="text-sm font-bold text-slate-800 mb-2">Handling Transactions ({txns.length})</h4>
             <div className="overflow-x-auto">

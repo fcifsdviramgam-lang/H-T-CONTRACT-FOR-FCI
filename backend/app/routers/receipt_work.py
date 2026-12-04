@@ -11,6 +11,7 @@ from app.routers.operations import create_handling_transaction
 from app.schemas import HandlingTransactionCreate
 from app.security import enforce_operation_access, enforce_operation_links, get_allowed_depot_ids, get_client_ip, get_current_user
 from app.services.audit import write_audit_log
+from app.services.gang_work import cancel_allotment, release_gang_if_idle
 
 router = APIRouter(prefix="/api/v1/operations", tags=["Gang Work"])
 RECEIPT_BOUNDARY_WORK = {"WAGON_UNLOADING", "DIRECT_WAGON_TO_TRUCK", "WAGON_TO_PLATFORM_PILLING"}
@@ -24,6 +25,16 @@ class IssueWorkDone(BaseModel):
 
 class ReceiptWorkDone(IssueWorkDone):
     record_physical_movement: bool = False
+
+
+class CancelAllotmentRequest(BaseModel):
+    reason: str = Field(min_length=5, max_length=500)
+
+
+@router.post("/allocations/{assignment_id}/cancel")
+def cancel_gang_allotment(assignment_id: int, payload: CancelAllotmentRequest, request: Request,
+                          current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    return cancel_allotment(db, current_user, request, assignment_id, payload.reason)
 
 
 @router.post("/allocations/{assignment_id}/receipt-work", status_code=201)
@@ -99,10 +110,7 @@ def _record_assigned_work(assignment_id: int, payload: IssueWorkDone, request: R
         if payload.remarks is not None:
             assignment.remarks = payload.remarks
         db.flush()
-        active = db.query(GangAssignment.id).filter(GangAssignment.gang_id == gang.id,
-            GangAssignment.status.in_(["ASSIGNED", "IN_PROGRESS"])).first()
-        if not active:
-            gang.availability_status = "AVAILABLE"
+        release_gang_if_idle(db, gang)
         write_audit_log(db, user=current_user, action=f"{kind}_GANG_WORK_RECORDED", entity_type="GANG_ASSIGNMENT",
             entity_id=assignment.id, updated_value={"operation_id": op.id, "wagon_id": assignment.wagon_id,
             "truck_id": assignment.truck_id,
