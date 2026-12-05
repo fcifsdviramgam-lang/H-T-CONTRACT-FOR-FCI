@@ -1,5 +1,7 @@
 # H&T Contract of FCI testing and release report
 
+**Release update:** the tested application is now deployed as `b77b49c` after the user explicitly waived the verified-backup prerequisite for this release. See [current release verification](RELEASE_VERIFICATION.md). The readiness assessment below remains the pre-deployment audit snapshot; deployment does not certify the outstanding backup, contract acceptance or unexecuted checks.
+
 Date: 5 December 2026 (IST).
 
 NOT READY FOR PRODUCTION PROMOTION: verified production backup/recovery and governing contract acceptance are outstanding.

@@ -1,0 +1,46 @@
+{
+  "checked_utc": "2026-12-05T07:54:21.647846+00:00",
+  "status": "PASS",
+  "checks": [
+    {
+      "path": "/health",
+      "status": 200,
+      "body": {
+        "status": "ok",
+        "app": "H&T Contract of FCI",
+        "version": "1.0.0"
+      },
+      "cache_control": "no-store"
+    },
+    {
+      "path": "/",
+      "status": 200
+    },
+    {
+      "path": "/assets/index-CbsHUuNd.js",
+      "status": 200,
+      "bytes": 320231
+    },
+    {
+      "path": "/assets/index-N-9FdSh0.css",
+      "status": 200,
+      "bytes": 17831
+    },
+    {
+      "path": "/sw.js",
+      "status": 200,
+      "updated_cache_version": true
+    },
+    {
+      "path": "/api/v1/users",
+      "status": 401,
+      "unauthenticated_access_rejected": true
+    },
+    {
+      "path": "encoded traversal outside frontend bundle",
+      "status": 400
+    }
+  ],
+  "operational_writes": false,
+  "authenticated_workflows_tested": false
+}

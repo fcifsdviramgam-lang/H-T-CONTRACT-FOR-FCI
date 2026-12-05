@@ -1,5 +1,7 @@
 # Deployment and backup status
 
+**Release update:** commit `b77b49c` is now Live and publicly verified. The user explicitly authorized deployment without a verified production backup. See [the current release verification](RELEASE_VERIFICATION.md). The following text is the pre-deployment audit snapshot and records the conditions before that exception.
+
 NOT READY FOR PRODUCTION PROMOTION: verified production backup/recovery and governing contract acceptance are outstanding.
 
 Branch: `audit/complete-verification-20261205`. Existing service: `srv-dc8jdju7bikc738nu8b0`. Existing PostgreSQL: `dpg-dc8jdam7bikc738nta80-a`. Previously live commit: `9445b2d`. Previously observed deployment: `dep-dc9g9eivcj2c739s4e7g`. Live URL: https://h-and-t-contract-fci-un0p.onrender.com/
