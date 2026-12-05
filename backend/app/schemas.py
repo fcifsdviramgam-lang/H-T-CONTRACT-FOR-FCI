@@ -160,6 +160,7 @@ class OperationCreate(BaseModel):
     operation_kind: str  # RECEIPT, ISSUE
     operation_subtype: str
     operation_date: date
+    expiry_date: Optional[date] = None
     depot_id: int
     railway_siding_id: Optional[int] = None
     contractor_id: int
@@ -182,6 +183,12 @@ class OperationCreate(BaseModel):
     expected_weight_mt: Decimal = Field(default=Decimal("0.00000"), ge=0, max_digits=15, decimal_places=5)
     remarks: Optional[str] = Field(default=None, max_length=2500)
     idempotency_key: Optional[str] = None
+
+    @model_validator(mode='after')
+    def validate_expiry_date(self):
+        if self.expiry_date is not None and self.expiry_date < self.operation_date:
+            raise ValueError('Expiry date cannot be before the operation date.')
+        return self
 
 
 class WagonCreate(BaseModel):

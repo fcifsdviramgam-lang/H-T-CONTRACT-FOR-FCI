@@ -171,6 +171,7 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({ kind, user, mast
           operation_kind: kind,
           operation_subtype: subtype,
           operation_date: operationDate,
+          expiry_date: kind === "RECEIPT" ? get("expiry_date") : undefined,
           depot_id: Number(depotId),
           contractor_id: Number(contractorId),
           contract_id: Number(contractId),
@@ -468,6 +469,10 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({ kind, user, mast
             <option value="">Select Commodity</option>
             {masters.commodities.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
           </select>
+          {kind === "RECEIPT" && <label className="text-xs font-medium text-slate-700">Expiry date (optional)
+            <input name="expiry_date" aria-label="Expiry date (optional)" type="date" min={operationDate} className={detailInput} />
+            <span className="block mt-1 text-slate-500">Work can continue after this date.</span>
+          </label>}
           <input value={rakeNumber} onChange={(e) => setRakeNumber(e.target.value)} placeholder="Rake No (optional)" className="h-11 px-3 rounded-lg border border-slate-300 text-sm" />
           <input aria-label="Expected bags" type="number" inputMode="numeric" min="0" readOnly={!!dispatchSheet} value={dispatchSheet?.preview?.total_bags ?? expectedBags} onChange={(e) => setExpectedBags(e.target.value)} placeholder="Expected Bags" className="h-11 px-3 rounded-lg border border-slate-300 text-sm" />
           <button type="submit" disabled={creating || (!!dispatchSheet && (!dispatchSheet.preview?.ready || !!dispatchSheet.preview.invalid))} className="touch-btn bg-fci-700 hover:bg-fci-800 text-white text-sm disabled:opacity-50">{creating ? "Creating…" : dispatchSheet ? "Create Receipt with Dispatch Sheet" : "Create Operation"}</button>
@@ -545,6 +550,7 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({ kind, user, mast
                 <span className="text-[11px] px-2 py-0.5 rounded-full bg-slate-200 font-semibold">{o.status}</span>
               </div>
               <div className="text-xs text-slate-600 mt-1">{o.depot_name} • {o.commodity_name}</div>
+              {o.expiry_date && <div className="text-xs text-slate-600 mt-1">Expiry: {o.expiry_date}</div>}
               <div className="text-xs text-slate-700 mt-1">
                 Physical: <b>{o.actual_physical_bags}</b> / {o.expected_bags} bags
               </div>
@@ -567,6 +573,7 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({ kind, user, mast
                 <dl className="mt-2 grid grid-cols-2 gap-x-4 gap-y-1">
                   {[
                     ["Date", selectedOp.operation_date], ["Contract", selectedOp.contract_number],
+                    ["Expiry date", selectedOp.expiry_date],
                     ["Siding", selectedOp.siding_name], ["Variety", selectedOp.variety], ["Crop year", selectedOp.crop_year],
                     ["Consignor", selectedOp.consignor], ["Consignee", selectedOp.consignee],
                     ["Railway receipt", selectedOp.railway_receipt_number], ["Movement order", selectedOp.movement_order_number],
