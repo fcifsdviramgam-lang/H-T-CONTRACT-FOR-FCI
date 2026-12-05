@@ -55,7 +55,8 @@ test('authenticated dashboard fits requested viewport sizes', async ({ page }) =
   await expect(page.getByRole('button', { name: 'Refresh access', exact: true })).toBeVisible();
   for (const width of [320, 375, 390, 768, 1024, 1366, 1920]) {
     await page.setViewportSize({ width, height: 900 });
-    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), `dashboard at ${width}px`).toBe(true);
+    await page.evaluate(() => document.fonts.ready);
+    await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), { message: `dashboard at ${width}px` }).toBe(true);
     if (width === 390 || width === 1366) await page.screenshot({ path: `../audit-local/dashboard-${width}.png`, fullPage: true });
   }
 });
