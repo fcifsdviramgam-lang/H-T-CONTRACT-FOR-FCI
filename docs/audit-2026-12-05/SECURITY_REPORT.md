@@ -16,5 +16,8 @@ Bandit emitted six findings: two LOW hardcoded-password heuristics for the proto
 | D18 | P1 | Dependency scans reported six frontend packages and two Python advisories | Update compatible build/test tools and telemetry 1.45.2 | frontend/package*.json; backend/requirements.txt | npm-audit-final.json; python-audit-final.json |
 | D22 | P1 | Static fallback did not enforce that files remain under frontend/dist | Resolve and enforce the bundle directory boundary | main.py | static fallback rejects paths |
 | D24 | P1 | Forged forwarding headers and parallel checks could bypass the login limiter | Use server-resolved client address, atomic reservations and bounded buckets | security.py; routers/auth.py | forged_forwarded_headers |
+| D26 | P1 | The Linux runner inherited setuptools 79.0.1 with known advisories | Upgrade setuptools to at least 84.1.0 in CI and the application Docker image | Dockerfile; .github/workflows/verify.yml | CI pip-audit and Docker checks |
+
+The first independent Linux scan also found three advisory entries affecting the runner's setuptools 79.0.1. CI and the Docker image now upgrade setuptools to at least 84.1.0. CI results record whether the corrected scan/build completed.
 
 Temporary password and existing-token bypasses are closed. Logout revokes all sessions for that account. Revocation is durable in the database. The login limiter is process-local; cross-instance/shared rate limiting remains outside the verified single-service deployment. User-owned offline drafts are retained across sign-out. Legacy drafts without a verifiable owner are not automatically replayed. JWT storage remains in browser localStorage; full XSS/accessibility/ASVS assurance is not claimed.

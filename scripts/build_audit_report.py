@@ -139,6 +139,11 @@ blocked = [
  ['B17','Volume testing','1,000 and 10,000-row import acceptance and large-report memory tests','NOT RUN','Existing safety caps remain. Synthetic 21/42/58/100-wagon imports were exercised.'],
 ]
 
+defects.extend([
+ ['D25','P2','Dashboard filter intrinsic widths overflowed a 320px Linux browser','Constrain filter children and controls to available width; wait for data and fonts in the browser regression','pages/DashboardPage.tsx; e2e/application.e2e.ts','GitHub Actions narrow-screen regression'],
+ ['D26','P1','The Linux runner inherited setuptools 79.0.1 with known advisories','Upgrade setuptools to at least 84.1.0 in CI and the application Docker image','Dockerfile; .github/workflows/verify.yml','CI pip-audit and Docker checks'],
+])
+
 mtf = [
  ['M01','Tender identity','1','Gujarat Region tender dated 24.04.2025 for Railway Siding FSD Gandhidham','Source identified','Both supplied local PDFs have 84 pages and identical extracted text.'],
  ['M02','GeM percentage versus adjustment','81 note 1','100% means at par; 60% means 40% below; 120% means 20% above','Arithmetic tested','Software uses an above/below adjustment. Awarded percentage and actual item mapping still require confirmation.'],
@@ -159,12 +164,28 @@ migration = read('migration.json')
 coverage = read('coverage.json')
 bandit = read('bandit.json')
 inventory = json.loads((OUT / 'inventory.json').read_text())
+ci = read('ci-verification.json') if (LOCAL / 'ci-verification.json').exists() else None
+health = read('public-health-final.json') if (LOCAL / 'public-health-final.json').exists() else None
+previous = {}
+for filename in ('baseline-backend.xml','reproductions.xml','expanded-regression.xml','audit-pg-final.xml','focused-final.xml','retest-audit.xml'):
+    if not (LOCAL / filename).exists():
+        continue
+    for case in ET.parse(LOCAL / filename).findall('.//testcase'):
+        if case.find('skipped') is not None:
+            continue
+        key = case.attrib.get('classname', '') + '::' + case.attrib['name']
+        previous[key] = previous.get(key, False) or case.find('failure') is not None or case.find('error') is not None
+final_backend_passes = {row['id'] for row in cases if row['environment'] == 'PostgreSQL 16' and row['status'] == 'PASS'}
+retested_backend = len(set(previous) & final_backend_passes)
+previously_failed_backend = sum(previous[key] for key in set(previous) & final_backend_passes)
+if ci and ci.get('docker_runtime_passed'):
+    blocked = [row for row in blocked if row[0] != 'B08']
 summary = {'base_commit': '9445b2d3ea84bbcee0f39994bbeff733bc861615', 'branch': 'audit/complete-verification-20261205',
            'readiness': 'NOT READY FOR PRODUCTION PROMOTION: verified production backup/recovery and governing contract acceptance are outstanding.',
            'counts': counts, 'unique_automated_cases': len({row['id'] for row in cases}), 'execution_observations': len(cases),
            'coverage_percent': coverage['totals']['percent_covered'], 'inventory_files': len(inventory['files']), 'api_routes': len(inventory['routes']),
-           'tables': len(inventory['tables']), 'production_modified': False, 'production_backup_verified': False,
-           'defects': defects, 'blocked': blocked, 'mtf': mtf, 'cases': cases, 'performance': performance, 'migration': migration,
+           'tables': len(inventory['tables']), 'production_modified': False, 'production_backup_verified': False, 'traceable_backend_retests': retested_backend, 'previously_failing_backend_cases_now_pass': previously_failed_backend,
+           'defects': defects, 'blocked': blocked, 'mtf': mtf, 'cases': cases, 'performance': performance, 'migration': migration, 'ci': ci, 'public_health': health,
            'bandit': [{'id': r['test_id'], 'severity': r['issue_severity'], 'file': r['filename'].replace('\\','/'), 'line': r['line_number']} for r in bandit['results']]}
 (OUT / 'register.json').write_text(json.dumps(summary, indent=2, ensure_ascii=False), encoding='utf-8')
 
@@ -178,7 +199,18 @@ testing += summary['readiness'] + '\n\n'
 testing += f"Repository base: `{summary['base_commit']}`. Development branch: `{summary['branch']}`. No production operational records, approved rates or historical bills were changed.\n\n"
 testing += '## Actual execution results\n\n' + table(['Environment','Collected','Passed','Failed','Skipped'], counts)
 testing += f"\n{summary['unique_automated_cases']} distinct automated cases, with {len(cases)} recorded executions across environments. These are execution observations, not claims that every category in the request was completed. Overall measured backend statement coverage: {summary['coverage_percent']:.2f}%.\n\n"
+passed = sum(row['status'] == 'PASS' for row in cases)
+failed = sum(row['status'] == 'FAIL' for row in cases)
+skipped = sum(row['status'] == 'SKIPPED' for row in cases)
+testing += f"Prepared: {summary['unique_automated_cases']} automated case definitions and {len(blocked)} separately tracked incomplete check groups. Actually executed assertions: {passed + failed} final environment observations; passed {passed}; failed {failed}; skipped {skipped}. Pass percentage among executed observations: {100 * passed / (passed + failed):.2f}%; including skipped observations in the denominator: {100 * passed / len(cases):.2f}%. These totals exclude independent CI reruns to avoid inflating the register.\n\n"
+testing += f'Retest evidence: {retested_backend} distinct final passing backend case definitions also appear as executed in earlier retained JUnit XML; {previously_failed_backend} of them previously failed. This is a traceable minimum and excludes earlier runs without retained per-case XML. The original 25 frontend cases and the 11 browser checks were also rerun. Overlapping environment observations are not added as distinct cases. Open-check statuses are counted separately: ' + ', '.join(f"{status}: {sum(r[3] == status for r in blocked)}" for status in sorted({r[3] for r in blocked})) + '.\n\n'
 testing += 'The initial Windows baseline collected 91 existing tests: 78 passed, 12 failed because timezone data was missing, and one OCR test was skipped. The first added defect reproductions produced 16 failures and one pass. The dated final results supersede those initial runs.\n\n'
+critical = [[name.replace('\\', '/'), f"{info['summary']['percent_covered']:.2f}%"] for name, info in coverage['files'].items() if any(part in name.replace('\\', '/') for part in ('security.py','routers/bills.py','routers/workslips.py','services/billing.py'))]
+testing += 'Critical backend statement coverage:\n\n' + table(['File', 'Coverage'], critical) + '\n'
+if ci:
+    testing += '## Independent CI verification\n\n' + json.dumps(ci, indent=2) + '\n\n'
+if health:
+    testing += f"Public health recheck at {health['checked_utc']}: HTTP {health['status']}, body `{health['body']}`. This checks the existing live release, not the audit branch.\n\n"
 testing += '## Architecture and inventory\n\nFastAPI, SQLAlchemy 2.0, Alembic, PostgreSQL 16; React 18/TypeScript/Tailwind PWA; openpyxl and ReportLab exports; local Tesseract OCR. Render runs one Docker web service with a separate PostgreSQL database.\n\n'
 testing += f"`inventory.json` indexes {summary['inventory_files']} repository files, {summary['api_routes']} routes and {summary['tables']} ORM tables, including functions, source hashes, route dependencies and table definitions. Indexing is distinguished from exhaustive manual semantic review.\n\n"
 testing += '## Module verification\n\n' + table(['Module','Evidence and remaining boundary'], [
@@ -190,9 +222,11 @@ testing += '## Module verification\n\n' + table(['Module','Evidence and remainin
  ['Contract Management','Master visibility, validity checks and historical rate revision tests; awarded contract acceptance blocked.'],
  ['Receipt Operation','Wagon assignment, gang work, imports and physical reconciliation regression tests.'],
  ['Issue Operation','Daily issue, truck/gang allotment, actual loading and access tests.'],
- ['Railway Rake / Wagon','Embedded operational records, optimistic wagon edits and synthetic 21/42/58/100-wagon imports.'],
+ ['Railway Rake Management','Embedded operational records and synthetic 21/42/58/100-wagon rake imports.'],
+ ['Wagon Management','Optimistic wagon edits, assignment and receipt movement regressions.'],
  ['Truck Management','Trip/allocation/import tests, contractor scope and linked vehicle validation.'],
- ['Labour / Gang Management','Import, attendance, transfers, allocation and historical membership tests; not a statutory wage certification.'],
+ ['Labour Management','Import, attendance and transfer tests; not a statutory wage certification.'],
+ ['Gang Management','Allocation, actual handling, historical membership and restricted reads tested.'],
  ['Excel Upload','Existing preview, validation, duplicates and atomicity cases; 1,000/10,000-row acceptance not claimed.'],
  ['Workslips','Partial quantities, rates, distance grouping, distinct trip charging, duplicate/concurrent generation and cancellation guards.'],
  ['Contract Rate Management','Precision, periods, ambiguous definitions and historical rate snapshots; production rates untouched.'],
@@ -201,7 +235,8 @@ testing += '## Module verification\n\n' + table(['Module','Evidence and remainin
  ['Audit Trail','Existing action/revision tests plus logout; database-administrator tamper resistance was not certified.'],
  ['Application Settings','Existing settings tests, database readiness and safer local configuration.'],
  ])
-testing += '\n## Defects and corrections\n\n' + table(['ID','Severity','Cause','Correction','Files','Evidence'], defects)
+testing += '\n## Defects and corrections\n\n' + table(['ID','Severity','Cause','Correction','Files','Evidence','Final status'], [d + ['Corrected; targeted regression verified' if d[0] != 'D26' or (ci and ci.get('docker_runtime_passed')) else 'Corrected; independent build verification pending'] for d in defects])
+(OUT / 'DEFECT_REGISTER.md').write_text('# Defect resolution register\n\n' + table(['ID','Severity','Cause','Correction','Files','Evidence','Final status'], [d + ['Corrected; targeted regression verified' if d[0] != 'D26' or (ci and ci.get('docker_runtime_passed')) else 'Corrected; independent build verification pending'] for d in defects]) + '\nProduction promotion remains blocked by backup recovery and awarded-contract acceptance.\n', encoding='utf-8')
 testing += '\n## Unexecuted, partial and blocked work\n\n' + table(['ID','Area','Case','Status','Reason'], blocked)
 testing += '\n## Production and release gate\n\nThe previously observed live release is `9445b2d`, deployment `dep-dc9g9eivcj2c739s4e7g`. Its health endpoint was verified earlier through the user browser. This report does not claim the audit branch is live. The free database dashboard disables recovery/export and external traffic. The dashboard showed expiry on 2 January 2027. No paid resources or networking changes were made.\n\n'
 testing += 'Migration `0003_session_movement` adds session revocation and nullable physical-event links. A local PostgreSQL probe applied it to the previous release schema and preserved a synthetic sentinel row. It does not prove a production backup restore. Existing unlinked historical physical entries require source reconciliation before correction; no guessed links/backfill are created. Existing tokens require a fresh sign-in after release.\n\n'
@@ -212,7 +247,8 @@ testing += 'Rollback is an application-artifact operation after compatibility ch
 security = '# Security audit\n\nTargeted source review, adversarial regression tests, npm audit, pip-audit and Bandit were executed against local source/test environments. No disruptive production penetration testing was performed.\n\n'
 security += 'Final npm and Python advisory scans found zero known vulnerabilities in the installed dependency sets at scan time. This is not a guarantee of absence of vulnerabilities or a full ASVS certification.\n\n'
 security += 'Bandit emitted six findings: two LOW hardcoded-password heuristics for the protocol word `bearer`; one MEDIUM SQL-string heuristic for a non-SQL idempotency key in `receipt_work.py`; and three LOW notices about local OCR subprocess usage. The OCR invocation uses a fixed executable/argument list, normalized image input over stdin, no shell, size/pixel limits, timeout and bounded execution. These findings were reviewed rather than hidden.\n\n'
-security += table(['ID','Severity','Cause','Correction','Files','Verification'], [d for d in defects if d[0] in ('D01','D02','D03','D14','D15','D18','D22','D24')])
+security += table(['ID','Severity','Cause','Correction','Files','Verification'], [d for d in defects if d[0] in ('D01','D02','D03','D14','D15','D18','D22','D24','D26')])
+security += '\nThe first independent Linux scan also found three advisory entries affecting the runner\'s setuptools 79.0.1. CI and the Docker image now upgrade setuptools to at least 84.1.0. CI results record whether the corrected scan/build completed.\n'
 security += '\nTemporary password and existing-token bypasses are closed. Logout revokes all sessions for that account. Revocation is durable in the database. The login limiter is process-local; cross-instance/shared rate limiting remains outside the verified single-service deployment. User-owned offline drafts are retained across sign-out. Legacy drafts without a verifiable owner are not automatically replayed. JWT storage remains in browser localStorage; full XSS/accessibility/ASVS assurance is not claimed.\n'
 (OUT / 'SECURITY_REPORT.md').write_text(security, encoding='utf-8')
 
@@ -223,5 +259,17 @@ perf += f"\nMeasured login: {performance['login_ms']} ms. Recovery health respon
 (OUT / 'PERFORMANCE_REPORT.md').write_text(perf, encoding='utf-8')
 (OUT / 'MTF_COMPLIANCE.md').write_text('# MTF rule and verification matrix\n\nSource: local `MTF 24.04.25.pdf`, 84 pages, and duplicate-text `MTF 240425_261203_152440.pdf`. Tender RO GJ-26.0037.0/13/2025-Cont-RO GJ dated 24.04.2025. Page 81 was visually checked. The executed award, approved rate percentage and amendments were not supplied. No contractual rates, tax percentages or historical bills were changed.\n\n' + table(['ID','Topic','Source page','Provision or rule','Status','Verification boundary'], mtf), encoding='utf-8')
 (OUT / 'DEPLOYMENT_REPORT.md').write_text('# Deployment and backup status\n\n' + summary['readiness'] + '\n\nBranch: `audit/complete-verification-20261205`. Existing service: `srv-dc8jdju7bikc738nu8b0`. Existing PostgreSQL: `dpg-dc8jdam7bikc738nta80-a`. Previously live commit: `9445b2d`. Previously observed deployment: `dep-dc9g9eivcj2c739s4e7g`. Live URL: https://h-and-t-contract-fci-un0p.onrender.com/\n\nNew audit release: NOT DEPLOYED. Production backup/recoverability: BLOCKED. Production records modified by this audit: none. Readiness database query is implemented and locally tested. Startup/migration compatibility was checked locally on PostgreSQL; the revised Docker image remains subject to CI build verification.\n\nNo free Render recovery/export exists for this database, external database connections are disabled, and no production dump was supplied. No paid plan was purchased and no external IP allowance or credentials were changed. The database dashboard reported expiry on 2 January 2027.\n\nDo not promote until backup restore, domain acceptance and required CI checks succeed. Keep backups encrypted and outside Git. Confirm rollback compatibility without deleting the new nullable links or restoring test data over production.\n', encoding='utf-8')
+if ci:
+    for filename in ('TESTING_REPORT.md', 'DEPLOYMENT_REPORT.md'):
+        path = OUT / filename
+        content = path.read_text(encoding='utf-8')
+        content += '\nIndependent CI verification: ' + json.dumps(ci, ensure_ascii=False) + '\n'
+        if ci.get('docker_runtime_passed'):
+            content = content.replace('the revised Docker image remains subject to CI build verification.', 'the revised image build and isolated PostgreSQL container startup, migrations, health, SPA and login checks passed in CI.')
+            content = content.replace('run the CI Docker build, and only then', 'confirm the recorded CI checks remain current, and only then')
+        path.write_text(content, encoding='utf-8')
+if health:
+    path = OUT / 'DEPLOYMENT_REPORT.md'
+    path.write_text(path.read_text(encoding='utf-8') + f"\nPublic health recheck: {health['checked_utc']}; HTTP {health['status']}; `{health['body']}`. Existing browser-observed deploy started 4 December 2026 at 11:51:46 PM IST and completed at about 11:52:50 PM IST. The audit branch was not deployed.\n", encoding='utf-8')
 
 print(json.dumps({'counts': counts, 'distinct_cases': summary['unique_automated_cases'], 'execution_observations': len(cases), 'coverage': summary['coverage_percent'], 'report': str(OUT / 'TESTING_REPORT.md')}))

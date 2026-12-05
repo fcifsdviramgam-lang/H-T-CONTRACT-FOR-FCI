@@ -2,274 +2,19 @@
   "base_commit": "9445b2d3ea84bbcee0f39994bbeff733bc861615",
   "files": [
     {
+      "path": ".dockerignore",
+      "bytes": 114,
+      "sha256": "babaaa0dfe1b8ebc3234636dc9adb85331d4fea307d3770ded444a0d97471101"
+    },
+    {
       "path": ".env.example",
       "bytes": 152,
       "sha256": "0804a935548e6895935404b6054526271244824586c0a52e6875bb3cf1d344ea"
     },
     {
       "path": ".github/workflows/verify.yml",
-      "bytes": 1985,
-      "sha256": "ed3e930c2e204463f216a271b469ecda5bf4620ea41867c59b79527973ac2fba"
-    },
-    {
-      "path": "backend/alembic/versions/0003_session_and_movement_links.py",
-      "bytes": 1338,
-      "sha256": "30a461903c840e281cd8cf6f9de376c2fdaeba544b61af04c544101759676ca7",
-      "functions": [
-        {
-          "name": "upgrade",
-          "line": 11
-        },
-        {
-          "name": "downgrade",
-          "line": 24
-        }
-      ]
-    },
-    {
-      "path": "backend/app/services/references.py",
-      "bytes": 218,
-      "sha256": "5109a376334a21a500e417ea269ba1fbccb4730beb39ab62115bda1288b47702",
-      "functions": [
-        {
-          "name": "document_reference",
-          "line": 5
-        }
-      ]
-    },
-    {
-      "path": "backend/tests/test_audit_financial_boundaries.py",
-      "bytes": 3213,
-      "sha256": "876d94e5994836a86c386afff48d3a12fe321175ca2b02d1f07dc462f04367c0",
-      "functions": [
-        {
-          "name": "test_unlinked_or_unconfigured_count_rates_do_not_create_charges",
-          "line": 9
-        },
-        {
-          "name": "test_overlapping_rate_periods_are_rejected",
-          "line": 22
-        },
-        {
-          "name": "test_field_user_cannot_read_other_contractor_fleet_or_contracts",
-          "line": 31
-        }
-      ]
-    },
-    {
-      "path": "backend/tests/test_complete_audit.py",
-      "bytes": 20194,
-      "sha256": "b93e0237012e0f0ce384709e6ef1b71aa81fe8afecc10c61806906b1f5b25798",
-      "functions": [
-        {
-          "name": "approved_transactions",
-          "line": 15
-        },
-        {
-          "name": "workslip",
-          "line": 36
-        },
-        {
-          "name": "test_password_reset_revokes_existing_session",
-          "line": 44
-        },
-        {
-          "name": "test_forged_forwarded_headers_cannot_bypass_login_limit",
-          "line": 54
-        },
-        {
-          "name": "test_password_change_revokes_old_token_and_returns_replacement",
-          "line": 64
-        },
-        {
-          "name": "test_module_permission_enforced_on_generic_transaction_api",
-          "line": 72
-        },
-        {
-          "name": "test_unknown_operation_workflow_action_is_rejected",
-          "line": 84
-        },
-        {
-          "name": "test_workslip_uses_each_transaction_distance",
-          "line": 91
-        },
-        {
-          "name": "test_workslip_filters_operation_kind",
-          "line": 98
-        },
-        {
-          "name": "test_workslip_rejects_wrong_contractor",
-          "line": 104
-        },
-        {
-          "name": "test_cancelled_workslip_cannot_be_reapproved",
-          "line": 110
-        },
-        {
-          "name": "test_cancelled_bill_cannot_be_reapproved",
-          "line": 118
-        },
-        {
-          "name": "test_export_neutralizes_untrusted_spreadsheet_formula",
-          "line": 135
-        },
-        {
-          "name": "test_pdf_escapes_user_markup",
-          "line": 144
-        },
-        {
-          "name": "test_overlong_bcrypt_password_is_validation_error",
-          "line": 149
-        },
-        {
-          "name": "test_health_checks_database_readiness",
-          "line": 156
-        },
-        {
-          "name": "test_physical_correction_and_cancellation_update_reconciliation",
-          "line": 165
-        },
-        {
-          "name": "test_logout_and_suspension_invalidate_sessions",
-          "line": 186
-        },
-        {
-          "name": "test_temporary_password_cannot_bypass_frontend_gate",
-          "line": 196
-        },
-        {
-          "name": "test_new_workslip_reference_still_scans",
-          "line": 205
-        },
-        {
-          "name": "test_invalid_contract_rate_inputs_fail_closed",
-          "line": 213
-        },
-        {
-          "name": "test_parallel_workslip_requests_cannot_duplicate_quantities",
-          "line": 220
-        },
-        {
-          "name": "test_billing_units_use_decimal_arithmetic",
-          "line": 250
-        },
-        {
-          "name": "test_billing_rounding_sor_and_deductions",
-          "line": 258
-        },
-        {
-          "name": "test_synthetic_rake_sizes_are_not_hardcoded",
-          "line": 272
-        },
-        {
-          "name": "test_trip_rate_counts_distinct_trips_instead_of_gang_entries",
-          "line": 288
-        },
-        {
-          "name": "create_approved_bill",
-          "line": 308
-        },
-        {
-          "name": "test_payment_retry_does_not_repeat_committed_amount",
-          "line": 323
-        },
-        {
-          "name": "test_parallel_payments_cannot_exceed_remaining_balance",
-          "line": 334
-        },
-        {
-          "name": "fail",
-          "line": 157
-        },
-        {
-          "name": "isolated_request_db",
-          "line": 230
-        },
-        {
-          "name": "isolated_request_db",
-          "line": 344
-        },
-        {
-          "name": "pay",
-          "line": 349
-        }
-      ]
-    },
-    {
-      "path": "frontend/e2e/application.e2e.ts",
-      "bytes": 5780,
-      "sha256": "41a79694c5f31799036dcb60e5c2caa78424ba3811a02b5b829869d598e73a7f"
-    },
-    {
-      "path": "frontend/playwright.config.ts",
-      "bytes": 1001,
-      "sha256": "b250bb70adad3f4694b352cc0a17e8377f90d8a7574f6638a1d3a9a17981d61e"
-    },
-    {
-      "path": "frontend/src/__tests__/apiRetry.test.ts",
-      "bytes": 1998,
-      "sha256": "2d1a7e1c4ce555aa7645ad57f45cda3adadb0799897e83008654cf32c7dc3807"
-    },
-    {
-      "path": "scripts/audit_inventory.py",
-      "bytes": 2671,
-      "sha256": "60e2a802b16801bf16511b9deaa7d61d3ee89ce73ed872a3cf4c012cd89247d9",
-      "functions": []
-    },
-    {
-      "path": "scripts/audit_migration_probe.py",
-      "bytes": 2802,
-      "sha256": "cdd3e32d5ce097b0083971e5b8136db9af456c8aa49817c748bf84a569ebbb8d",
-      "functions": []
-    },
-    {
-      "path": "scripts/audit_performance.py",
-      "bytes": 2980,
-      "sha256": "117efb858d0c986f6fd7db0a1889b8077c6d9b4fa3740d4674775c003ee253f9",
-      "functions": [
-        {
-          "name": "timed",
-          "line": 32
-        }
-      ]
-    },
-    {
-      "path": "scripts/build_audit_report.py",
-      "bytes": 29566,
-      "sha256": "8ec753b97db31436d43dbfcdb04d679d8514b372f7137e5456838a43806e5d71",
-      "functions": [
-        {
-          "name": "read",
-          "line": 12
-        },
-        {
-          "name": "module",
-          "line": 15
-        },
-        {
-          "name": "specs",
-          "line": 75
-        },
-        {
-          "name": "table",
-          "line": 171
-        },
-        {
-          "name": "cell",
-          "line": 172
-        }
-      ]
-    },
-    {
-      "path": "scripts/start_audit_server.py",
-      "bytes": 891,
-      "sha256": "fc6bcb1123b2f447e97f805531cfcfe625069951dee614b513493268581cee81",
-      "functions": []
-    },
-    {
-      "path": ".dockerignore",
-      "bytes": 114,
-      "sha256": "babaaa0dfe1b8ebc3234636dc9adb85331d4fea307d3770ded444a0d97471101"
+      "bytes": 3425,
+      "sha256": "e9280a3a6fad18ece57a552219d504fc69f6a85fceb9e0015dd5fca86d93bf65"
     },
     {
       "path": ".gitignore",
@@ -278,8 +23,8 @@
     },
     {
       "path": "Dockerfile",
-      "bytes": 944,
-      "sha256": "1884a3938eff0ca77f0502f995163ac046a1edf2c32ec7196567ceaf5dc0feea"
+      "bytes": 1005,
+      "sha256": "bc192ef111e114a413d432db4d09ffd0b51a9f225e556cfcc64328f44ee41167"
     },
     {
       "path": "README.md",
@@ -329,6 +74,21 @@
         {
           "name": "upgrade",
           "line": 15
+        },
+        {
+          "name": "downgrade",
+          "line": 24
+        }
+      ]
+    },
+    {
+      "path": "backend/alembic/versions/0003_session_and_movement_links.py",
+      "bytes": 1338,
+      "sha256": "30a461903c840e281cd8cf6f9de376c2fdaeba544b61af04c544101759676ca7",
+      "functions": [
+        {
+          "name": "upgrade",
+          "line": 11
         },
         {
           "name": "downgrade",
@@ -1266,6 +1026,17 @@
       ]
     },
     {
+      "path": "backend/app/services/references.py",
+      "bytes": 218,
+      "sha256": "5109a376334a21a500e417ea269ba1fbccb4730beb39ab62115bda1288b47702",
+      "functions": [
+        {
+          "name": "document_reference",
+          "line": 5
+        }
+      ]
+    },
+    {
       "path": "backend/app/services/workslip_photo.py",
       "bytes": 2387,
       "sha256": "ada22798bd05eb37c923f67749804a40619c005b6c5404488650868698a1ee5d",
@@ -1398,6 +1169,25 @@
       ]
     },
     {
+      "path": "backend/tests/test_audit_financial_boundaries.py",
+      "bytes": 3213,
+      "sha256": "876d94e5994836a86c386afff48d3a12fe321175ca2b02d1f07dc462f04367c0",
+      "functions": [
+        {
+          "name": "test_unlinked_or_unconfigured_count_rates_do_not_create_charges",
+          "line": 9
+        },
+        {
+          "name": "test_overlapping_rate_periods_are_rejected",
+          "line": 22
+        },
+        {
+          "name": "test_field_user_cannot_read_other_contractor_fleet_or_contracts",
+          "line": 31
+        }
+      ]
+    },
+    {
       "path": "backend/tests/test_audit_regressions.py",
       "bytes": 11133,
       "sha256": "36fd564f28867648bfdaffc1370890bb646e8a0a835064a6fa37769026edc002",
@@ -1421,6 +1211,145 @@
         {
           "name": "test_master_attendance_and_register_endpoints",
           "line": 145
+        }
+      ]
+    },
+    {
+      "path": "backend/tests/test_complete_audit.py",
+      "bytes": 20194,
+      "sha256": "b93e0237012e0f0ce384709e6ef1b71aa81fe8afecc10c61806906b1f5b25798",
+      "functions": [
+        {
+          "name": "approved_transactions",
+          "line": 15
+        },
+        {
+          "name": "workslip",
+          "line": 36
+        },
+        {
+          "name": "test_password_reset_revokes_existing_session",
+          "line": 44
+        },
+        {
+          "name": "test_forged_forwarded_headers_cannot_bypass_login_limit",
+          "line": 54
+        },
+        {
+          "name": "test_password_change_revokes_old_token_and_returns_replacement",
+          "line": 64
+        },
+        {
+          "name": "test_module_permission_enforced_on_generic_transaction_api",
+          "line": 72
+        },
+        {
+          "name": "test_unknown_operation_workflow_action_is_rejected",
+          "line": 84
+        },
+        {
+          "name": "test_workslip_uses_each_transaction_distance",
+          "line": 91
+        },
+        {
+          "name": "test_workslip_filters_operation_kind",
+          "line": 98
+        },
+        {
+          "name": "test_workslip_rejects_wrong_contractor",
+          "line": 104
+        },
+        {
+          "name": "test_cancelled_workslip_cannot_be_reapproved",
+          "line": 110
+        },
+        {
+          "name": "test_cancelled_bill_cannot_be_reapproved",
+          "line": 118
+        },
+        {
+          "name": "test_export_neutralizes_untrusted_spreadsheet_formula",
+          "line": 135
+        },
+        {
+          "name": "test_pdf_escapes_user_markup",
+          "line": 144
+        },
+        {
+          "name": "test_overlong_bcrypt_password_is_validation_error",
+          "line": 149
+        },
+        {
+          "name": "test_health_checks_database_readiness",
+          "line": 156
+        },
+        {
+          "name": "test_physical_correction_and_cancellation_update_reconciliation",
+          "line": 165
+        },
+        {
+          "name": "test_logout_and_suspension_invalidate_sessions",
+          "line": 186
+        },
+        {
+          "name": "test_temporary_password_cannot_bypass_frontend_gate",
+          "line": 196
+        },
+        {
+          "name": "test_new_workslip_reference_still_scans",
+          "line": 205
+        },
+        {
+          "name": "test_invalid_contract_rate_inputs_fail_closed",
+          "line": 213
+        },
+        {
+          "name": "test_parallel_workslip_requests_cannot_duplicate_quantities",
+          "line": 220
+        },
+        {
+          "name": "test_billing_units_use_decimal_arithmetic",
+          "line": 250
+        },
+        {
+          "name": "test_billing_rounding_sor_and_deductions",
+          "line": 258
+        },
+        {
+          "name": "test_synthetic_rake_sizes_are_not_hardcoded",
+          "line": 272
+        },
+        {
+          "name": "test_trip_rate_counts_distinct_trips_instead_of_gang_entries",
+          "line": 288
+        },
+        {
+          "name": "create_approved_bill",
+          "line": 308
+        },
+        {
+          "name": "test_payment_retry_does_not_repeat_committed_amount",
+          "line": 323
+        },
+        {
+          "name": "test_parallel_payments_cannot_exceed_remaining_balance",
+          "line": 334
+        },
+        {
+          "name": "fail",
+          "line": 157
+        },
+        {
+          "name": "isolated_request_db",
+          "line": 230
+        },
+        {
+          "name": "isolated_request_db",
+          "line": 344
+        },
+        {
+          "name": "pay",
+          "line": 349
         }
       ]
     },
@@ -1977,6 +1906,11 @@
       "sha256": "ed63194a493e53ea48ef519857d8bffd2058beb7239320a24e20aebf216bcd57"
     },
     {
+      "path": "frontend/e2e/application.e2e.ts",
+      "bytes": 5957,
+      "sha256": "d1305a65a90358a9d92e70b622712dbe0cbcaa8b9d4dc55e765570ceafee46a8"
+    },
+    {
       "path": "frontend/index.html",
       "bytes": 508,
       "sha256": "b9782dedd847f30053a0b0c75e1e6640a3eb38bb8b1ab399e969ec4886fbebc6"
@@ -1990,6 +1924,11 @@
       "path": "frontend/package.json",
       "bytes": 808,
       "sha256": "d9795dc00cee0218d96628ceaef993460ab5d66fb89964752c09add45778fd67"
+    },
+    {
+      "path": "frontend/playwright.config.ts",
+      "bytes": 1001,
+      "sha256": "b250bb70adad3f4694b352cc0a17e8377f90d8a7574f6638a1d3a9a17981d61e"
     },
     {
       "path": "frontend/postcss.config.js",
@@ -2010,6 +1949,11 @@
       "path": "frontend/src/App.tsx",
       "bytes": 9068,
       "sha256": "7403b0470b25f2b681017ca690d883be98a14f1400098a0796befba6f919a312"
+    },
+    {
+      "path": "frontend/src/__tests__/apiRetry.test.ts",
+      "bytes": 1998,
+      "sha256": "2d1a7e1c4ce555aa7645ad57f45cda3adadb0799897e83008654cf32c7dc3807"
     },
     {
       "path": "frontend/src/__tests__/dailyIssue.test.tsx",
@@ -2108,8 +2052,8 @@
     },
     {
       "path": "frontend/src/pages/DashboardPage.tsx",
-      "bytes": 18449,
-      "sha256": "2f94819a15dc1e3a8c5df98ea58a5f5e4a19421e7970c59ead4d4dde8fd4071c"
+      "bytes": 18523,
+      "sha256": "60b453717f20b1a75f8aec347a4c326220b35495abd73ed644f66f6c0413144f"
     },
     {
       "path": "frontend/src/pages/LabourTruckPage.tsx",
@@ -2170,6 +2114,68 @@
       "path": "render.yaml",
       "bytes": 764,
       "sha256": "99d3bf875272c8868e37d218748fe91a79224388b6928932916c48f71d32b903"
+    },
+    {
+      "path": "scripts/audit_container_smoke.py",
+      "bytes": 1054,
+      "sha256": "888a02b94d55210e2ea5fc19c74fecf4505e489852dfb2087cf3df32308bfab1",
+      "functions": []
+    },
+    {
+      "path": "scripts/audit_inventory.py",
+      "bytes": 2671,
+      "sha256": "60e2a802b16801bf16511b9deaa7d61d3ee89ce73ed872a3cf4c012cd89247d9",
+      "functions": []
+    },
+    {
+      "path": "scripts/audit_migration_probe.py",
+      "bytes": 2802,
+      "sha256": "cdd3e32d5ce097b0083971e5b8136db9af456c8aa49817c748bf84a569ebbb8d",
+      "functions": []
+    },
+    {
+      "path": "scripts/audit_performance.py",
+      "bytes": 2980,
+      "sha256": "117efb858d0c986f6fd7db0a1889b8077c6d9b4fa3740d4674775c003ee253f9",
+      "functions": [
+        {
+          "name": "timed",
+          "line": 32
+        }
+      ]
+    },
+    {
+      "path": "scripts/build_audit_report.py",
+      "bytes": 35492,
+      "sha256": "ba0f27f66ec9a5ef46452c3d5b1f9291dd7c1ff7a19a6ec665d9480033fdf972",
+      "functions": [
+        {
+          "name": "read",
+          "line": 12
+        },
+        {
+          "name": "module",
+          "line": 15
+        },
+        {
+          "name": "specs",
+          "line": 75
+        },
+        {
+          "name": "table",
+          "line": 192
+        },
+        {
+          "name": "cell",
+          "line": 193
+        }
+      ]
+    },
+    {
+      "path": "scripts/start_audit_server.py",
+      "bytes": 891,
+      "sha256": "fc6bcb1123b2f447e97f805531cfcfe625069951dee614b513493268581cee81",
+      "functions": []
     }
   ],
   "routes": [

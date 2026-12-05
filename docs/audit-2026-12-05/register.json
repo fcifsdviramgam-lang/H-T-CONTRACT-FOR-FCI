@@ -35,11 +35,13 @@
   "unique_automated_cases": 180,
   "execution_observations": 321,
   "coverage_percent": 90.2575587905935,
-  "inventory_files": 127,
+  "inventory_files": 128,
   "api_routes": 95,
   "tables": 37,
   "production_modified": false,
   "production_backup_verified": false,
+  "traceable_backend_retests": 133,
+  "previously_failing_backend_cases_now_pass": 28,
   "defects": [
     [
       "D01",
@@ -232,6 +234,22 @@
       "Use server-resolved client address, atomic reservations and bounded buckets",
       "security.py; routers/auth.py",
       "forged_forwarded_headers"
+    ],
+    [
+      "D25",
+      "P2",
+      "Dashboard filter intrinsic widths overflowed a 320px Linux browser",
+      "Constrain filter children and controls to available width; wait for data and fonts in the browser regression",
+      "pages/DashboardPage.tsx; e2e/application.e2e.ts",
+      "GitHub Actions narrow-screen regression"
+    ],
+    [
+      "D26",
+      "P1",
+      "The Linux runner inherited setuptools 79.0.1 with known advisories",
+      "Upgrade setuptools to at least 84.1.0 in CI and the application Docker image",
+      "Dockerfile; .github/workflows/verify.yml",
+      "CI pip-audit and Docker checks"
     ]
   ],
   "blocked": [
@@ -283,13 +301,6 @@
       "Authenticate production Administrator and Field User and compare historical reports",
       "NOT RUN",
       "No application accounts were supplied; no production operational writes were made."
-    ],
-    [
-      "B08",
-      "Docker",
-      "Build and run this revised Docker image locally",
-      "BLOCKED",
-      "Docker is not installed locally. CI build was prepared; its eventual result must be checked separately."
     ],
     [
       "B09",
@@ -6356,7 +6367,7 @@
       "expected": "Browser assertions in the referenced test.",
       "actual": "passed",
       "status": "PASS",
-      "duration_seconds": 0.692,
+      "duration_seconds": 1.16,
       "evidence": "e2e-final.json",
       "root_cause": "",
       "correction": "",
@@ -6375,7 +6386,7 @@
       "expected": "Browser assertions in the referenced test.",
       "actual": "passed",
       "status": "PASS",
-      "duration_seconds": 0.394,
+      "duration_seconds": 0.393,
       "evidence": "e2e-final.json",
       "root_cause": "",
       "correction": "",
@@ -6394,7 +6405,7 @@
       "expected": "Browser assertions in the referenced test.",
       "actual": "passed",
       "status": "PASS",
-      "duration_seconds": 0.338,
+      "duration_seconds": 0.381,
       "evidence": "e2e-final.json",
       "root_cause": "",
       "correction": "",
@@ -6413,7 +6424,7 @@
       "expected": "Browser assertions in the referenced test.",
       "actual": "passed",
       "status": "PASS",
-      "duration_seconds": 0.34,
+      "duration_seconds": 0.388,
       "evidence": "e2e-final.json",
       "root_cause": "",
       "correction": "",
@@ -6432,7 +6443,7 @@
       "expected": "Browser assertions in the referenced test.",
       "actual": "passed",
       "status": "PASS",
-      "duration_seconds": 0.342,
+      "duration_seconds": 0.38,
       "evidence": "e2e-final.json",
       "root_cause": "",
       "correction": "",
@@ -6451,7 +6462,7 @@
       "expected": "Browser assertions in the referenced test.",
       "actual": "passed",
       "status": "PASS",
-      "duration_seconds": 0.342,
+      "duration_seconds": 0.349,
       "evidence": "e2e-final.json",
       "root_cause": "",
       "correction": "",
@@ -6470,7 +6481,7 @@
       "expected": "Browser assertions in the referenced test.",
       "actual": "passed",
       "status": "PASS",
-      "duration_seconds": 0.329,
+      "duration_seconds": 0.403,
       "evidence": "e2e-final.json",
       "root_cause": "",
       "correction": "",
@@ -6489,7 +6500,7 @@
       "expected": "Browser assertions in the referenced test.",
       "actual": "passed",
       "status": "PASS",
-      "duration_seconds": 1.341,
+      "duration_seconds": 1.611,
       "evidence": "e2e-final.json",
       "root_cause": "",
       "correction": "",
@@ -6508,7 +6519,7 @@
       "expected": "Browser assertions in the referenced test.",
       "actual": "passed",
       "status": "PASS",
-      "duration_seconds": 0.891,
+      "duration_seconds": 1.054,
       "evidence": "e2e-final.json",
       "root_cause": "",
       "correction": "",
@@ -6527,12 +6538,12 @@
       "expected": "Browser assertions in the referenced test.",
       "actual": "passed",
       "status": "PASS",
-      "duration_seconds": 2.122,
+      "duration_seconds": 2.427,
       "evidence": "e2e-final.json",
       "root_cause": "",
       "correction": "",
       "retest": "PASS",
-      "regression": "frontend/e2e/application.e2e.ts:63"
+      "regression": "frontend/e2e/application.e2e.ts:65"
     },
     {
       "id": "application.e2e.ts::static fallback rejects paths outside the frontend bundle",
@@ -6546,12 +6557,12 @@
       "expected": "Browser assertions in the referenced test.",
       "actual": "passed",
       "status": "PASS",
-      "duration_seconds": 0.012,
+      "duration_seconds": 0.019,
       "evidence": "e2e-final.json",
       "root_cause": "",
       "correction": "",
       "retest": "PASS",
-      "regression": "frontend/e2e/application.e2e.ts:85"
+      "regression": "frontend/e2e/application.e2e.ts:87"
     }
   ],
   "performance": {
@@ -6690,6 +6701,35 @@
     "synthetic_existing_row_preserved": true,
     "production_backup_restored": false,
     "limitation": "Legacy-schema migration and sentinel preservation only. Does not prove recovery of production records."
+  },
+  "ci": {
+    "application_commit": "8015bc9ea3af98381cfcbf205b14b55c85d6cfd8",
+    "workflow_run_id": 47494835347,
+    "url": "https://github.com/fcifsdviramgam-lang/H-T-CONTRACT-FOR-FCI/actions/runs/47494835347",
+    "backend_job_id": 145595483209,
+    "frontend_job_id": 145595482860,
+    "backend_job": "success",
+    "frontend_job": "success",
+    "postgresql_tests_passed": 140,
+    "postgresql_tests_skipped": 1,
+    "frontend_tests_passed": 28,
+    "browser_tests_passed": 11,
+    "python_dependency_scan": "passed",
+    "npm_dependency_scan": "passed",
+    "docker_build_passed": true,
+    "docker_runtime_passed": true,
+    "container_checks": [
+      "PostgreSQL migrations",
+      "database readiness",
+      "SPA",
+      "login"
+    ],
+    "production_deployed": false
+  },
+  "public_health": {
+    "checked_utc": "2026-12-05T07:30:23.9422041Z",
+    "status": 200,
+    "body": "{\"status\":\"ok\",\"app\":\"H&T Contract of FCI\",\"version\":\"1.0.0\"}"
   },
   "bandit": [
     {
