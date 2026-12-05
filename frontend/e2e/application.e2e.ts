@@ -19,7 +19,7 @@ for (const width of [320, 375, 390, 768, 1024, 1366, 1920]) {
   });
 }
 
-test('contract saved in Masters appears in Receipt and survives refresh', async ({ page }) => {
+test('contract and receipt expiry date survive refresh', async ({ page }) => {
   await signIn(page);
   await expect(page.getByRole('button', { name: 'Receipt Operation', exact: true })).toBeVisible();
   const token = await page.evaluate(() => localStorage.getItem('fci_ht_jwt_token'));
@@ -48,6 +48,19 @@ test('contract saved in Masters appears in Receipt and survives refresh', async 
   await page.reload();
   await page.getByRole('button', { name: 'Receipt Operation', exact: true }).click();
   await expect(page.getByRole('form', { name: 'Create Receipt Operation' }).getByRole('combobox', { name: 'Contract', exact: true }).locator('option', { hasText: 'SYNTHETIC-UI-CONTRACT' })).toHaveCount(1);
+  const receipt = page.getByRole('form', { name: 'Create Receipt Operation' });
+  const contractId = await receipt.getByRole('combobox', { name: 'Contract', exact: true }).locator('option', { hasText: 'SYNTHETIC-UI-CONTRACT' }).getAttribute('value');
+  await receipt.getByRole('combobox', { name: 'Contract', exact: true }).selectOption(contractId!);
+  await receipt.getByRole('combobox', { name: 'Commodity', exact: true }).selectOption({ label: 'Synthetic UI Rice' });
+  await receipt.getByLabel('Operation date (IST)', { exact: true }).fill('2026-12-05');
+  await receipt.getByLabel('Expiry date (optional)', { exact: true }).fill('2027-01-31');
+  await receipt.getByRole('button', { name: 'Create Operation', exact: true }).click();
+  await expect(page.getByRole('button', { name: /Expiry: 2027-01-31/ })).toBeVisible();
+  await page.reload();
+  await page.getByRole('button', { name: 'Receipt Operation', exact: true }).click();
+  await page.getByRole('button', { name: /Expiry: 2027-01-31/ }).click();
+  await page.getByText('View operation details', { exact: true }).click();
+  await expect(page.locator('dl').getByText('2027-01-31', { exact: true })).toBeVisible();
 });
 
 test('authenticated dashboard fits requested viewport sizes', async ({ page }) => {

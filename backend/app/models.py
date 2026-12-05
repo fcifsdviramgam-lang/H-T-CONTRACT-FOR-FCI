@@ -254,6 +254,7 @@ class Operation(Base):
     # RECEIPT: RAILWAY_RECEIPT, ROAD_RECEIPT, DEPOT_TO_DEPOT_RECEIPT, OTHER_AUTHORIZED_RECEIPT
     # ISSUE: RAILWAY_DISPATCH, ROAD_DISPATCH, DEPOT_TO_DEPOT_TRANSFER, OTHER_AUTHORIZED_ISSUE
     operation_date = Column(Date, nullable=False, index=True)
+    expiry_date = Column(Date, nullable=True)
     depot_id = Column(Integer, ForeignKey("depots.id"), nullable=False, index=True)
     railway_siding_id = Column(Integer, ForeignKey("railway_sidings.id"), nullable=True)
     contractor_id = Column(Integer, ForeignKey("contractors.id"), nullable=False, index=True)
