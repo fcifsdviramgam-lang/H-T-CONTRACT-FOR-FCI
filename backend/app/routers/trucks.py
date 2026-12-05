@@ -15,6 +15,8 @@ from app.schemas import TruckCreate, TruckTripCreate, TruckTripUpdate
 from app.security import get_current_user, get_allowed_depot_ids, enforce_operation_access, enforce_operation_links, get_client_ip, require_admin
 from app.services.audit import write_audit_log
 from app.services.reconciliation import reconcile_wagon
+from app.security import get_allowed_contractor_ids, enforce_contractor_access, require_module_permission
+from app.services.references import document_reference
 
 router = APIRouter(prefix="/api/v1/trucks", tags=["Truck & Trip Management"])
 
@@ -32,6 +34,9 @@ ACTIVE_TRIP_STATUSES = {
 @router.get("")
 def list_trucks(status: str | None = None, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     q = db.query(Truck).filter(Truck.is_active == True)
+    allowed = get_allowed_contractor_ids(db, current_user)
+    if allowed is not None:
+        q = q.filter(Truck.contractor_id.in_(allowed))
     if status:
         q = q.filter(Truck.status == status.upper())
     return [
@@ -54,6 +59,8 @@ def list_trucks(status: str | None = None, current_user: User = Depends(get_curr
 
 @router.post("", status_code=201)
 def create_truck(payload: TruckCreate, request: Request, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    require_module_permission('truck')(current_user)
+    enforce_contractor_access(db, current_user, payload.contractor_id)
     reg = payload.registration_number
     if db.query(Truck).filter(Truck.registration_number == reg).first():
         raise HTTPException(status_code=409, detail=f"Truck registration number '{reg}' already exists.")
@@ -250,9 +257,13 @@ def create_truck_trip(payload: TruckTripCreate, request: Request, current_user: 
     enforce_operation_access(current_user, op)
     enforce_operation_links(db, op, wagon_ids=[payload.wagon_id] if payload.wagon_id is not None else [])
 
-    truck = db.query(Truck).filter(Truck.id == payload.truck_id).first()
+    truck = db.query(Truck).filter(Truck.id == payload.truck_id).with_for_update().first()
     if not truck:
         raise HTTPException(status_code=404, detail="Truck not found.")
+    if op.is_locked:
+        raise HTTPException(403, 'Operation is locked.')
+    if truck.contractor_id != op.contractor_id:
+        raise HTTPException(400, 'Truck must belong to the operation contractor.')
 
     if payload.idempotency_key:
         existing = db.query(TruckTrip).filter(TruckTrip.idempotency_key == payload.idempotency_key).first()
@@ -271,8 +282,7 @@ def create_truck_trip(payload: TruckTripCreate, request: Request, current_user: 
             detail=f"Truck {truck.registration_number} already has an active trip ({active_trip.trip_number}). Complete it before starting a new trip.",
         )
 
-    count = db.query(func.count(TruckTrip.id)).scalar() or 0
-    trip_no = f"TRP-{payload.trip_date.strftime('%Y%m%d')}-{count + 1:05d}"
+    trip_no = document_reference('TRP', payload.trip_date)
 
     net_wt = payload.net_weight_mt
     if net_wt is None and payload.gross_weight_mt is not None and payload.tare_weight_mt is not None:
@@ -330,6 +340,8 @@ def update_truck_trip(trip_id: int, payload: TruckTripUpdate, request: Request, 
         raise HTTPException(status_code=404, detail="Truck trip not found.")
     if trip.operation:
         enforce_operation_access(current_user, trip.operation)
+        if trip.operation.is_locked:
+            raise HTTPException(403, 'Operation is locked.')
         enforce_operation_links(db, trip.operation, wagon_ids=[trip.wagon_id] if trip.wagon_id is not None else [])
 
     if payload.bags_loaded is not None:

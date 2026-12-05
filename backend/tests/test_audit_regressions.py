@@ -43,6 +43,10 @@ def test_field_views_follow_depot_assignment(client, seeded_env):
     })
     assert blank_user.status_code == 201, blank_user.text
     empty = auth_headers(login_token(client, "unassigned", "Temporary@123"))
+    changed = client.post('/api/v1/auth/change-password', headers=empty,
+                          json={'current_password': 'Temporary@123', 'new_password': 'UnassignedChanged@123'})
+    assert changed.status_code == 200, changed.text
+    empty = auth_headers(changed.json()['access_token'])
 
     assert [op["id"] for op in client.get("/api/v1/operations", headers=fh).json()] == [own["id"]]
     assert client.get("/api/v1/operations", headers=empty).json() == []

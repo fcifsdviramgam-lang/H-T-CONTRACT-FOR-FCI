@@ -1,7 +1,16 @@
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Optional, List, Any
-from pydantic import BaseModel, Field, field_validator
+from typing import Optional, List, Any, Literal
+from pydantic import BaseModel, Field, field_validator, model_validator
+
+
+class PasswordInput(BaseModel):
+    @field_validator('temporary_password', 'new_password', 'new_temporary_password', check_fields=False)
+    @classmethod
+    def validate_password_bytes(cls, value: str) -> str:
+        if len(value.encode('utf-8')) > 72:
+            raise ValueError('Password must be at most 72 UTF-8 bytes.')
+        return value
 
 
 # ---- Auth & Users ----
@@ -10,7 +19,7 @@ class LoginRequest(BaseModel):
     password: str = Field(min_length=4, max_length=128)
 
 
-class ChangePasswordRequest(BaseModel):
+class ChangePasswordRequest(PasswordInput):
     current_password: str = Field(min_length=4, max_length=128)
     new_password: str = Field(min_length=8, max_length=128)
 
@@ -21,7 +30,7 @@ class UserLocationInput(BaseModel):
     location_label: Optional[str] = None
 
 
-class UserCreate(BaseModel):
+class UserCreate(PasswordInput):
     username: str = Field(min_length=3, max_length=64)
     full_name: str = Field(min_length=2, max_length=150)
     email: Optional[str] = None
@@ -42,7 +51,7 @@ class UserUpdate(BaseModel):
     preferred_language: Optional[str] = None
 
 
-class AdminResetPasswordRequest(BaseModel):
+class AdminResetPasswordRequest(PasswordInput):
     new_temporary_password: str = Field(min_length=8, max_length=128)
     must_change_password: bool = True
 
@@ -110,10 +119,10 @@ class ContractCreate(BaseModel):
     expiry_date: date
     tender_reference: Optional[str] = None
     work_order_reference: Optional[str] = None
-    sor_percentage_modifier: Decimal = Decimal("0.0000")
-    default_gst_percent: Decimal = Decimal("0.000")
-    default_tds_percent: Decimal = Decimal("0.000")
-    rounding_rule: str = "NEAREST_PAISA"
+    sor_percentage_modifier: Decimal = Field(default=Decimal('0'), ge=-100)
+    default_gst_percent: Decimal = Field(default=Decimal('0'), ge=0, le=100)
+    default_tds_percent: Decimal = Field(default=Decimal('0'), ge=0, le=100)
+    rounding_rule: Literal['NEAREST_PAISA', 'NEAREST_RUPEE', 'FLOOR_RUPEE'] = "NEAREST_PAISA"
     authorized_deductions_config: List[dict] = Field(default_factory=list)
     amendments_notes: Optional[str] = None
 
@@ -123,19 +132,25 @@ class ContractRateCreate(BaseModel):
     activity_type_id: int
     schedule_item_number: str
     description: str
-    unit_of_measurement: str
-    rate_mode: str = "FIXED"  # FIXED, SOR_PERCENT
+    unit_of_measurement: Literal['PER_BAG', 'PER_100_BAGS', 'PER_1000_BAGS', 'PER_QUINTAL', 'PER_MT', 'PER_MT_KM', 'PER_TRUCK', 'PER_TRIP', 'PER_WAGON', 'CUSTOM']
+    rate_mode: Literal['FIXED', 'SOR_PERCENT'] = "FIXED"
     base_rate: Decimal = Field(ge=0)
-    sor_percent_adjustment: Decimal = Decimal("0.0000")
+    sor_percent_adjustment: Decimal = Field(default=Decimal('0'), ge=-100)
     effective_from: date
     effective_to: Optional[date] = None
     is_billable: bool = True
     allow_with_composite: bool = False
 
+    @model_validator(mode='after')
+    def valid_period(self):
+        if self.effective_to is not None and self.effective_to < self.effective_from:
+            raise ValueError('Rate end date cannot precede its start date.')
+        return self
+
 
 class ContractRateRevise(BaseModel):
     new_base_rate: Decimal = Field(ge=0)
-    sor_percent_adjustment: Decimal = Decimal("0.0000")
+    sor_percent_adjustment: Decimal = Field(default=Decimal('0'), ge=-100)
     effective_from: date
     reason: str = Field(min_length=3)
 
@@ -309,9 +324,9 @@ class TruckTripCreate(BaseModel):
 class TruckTripUpdate(BaseModel):
     bags_loaded: Optional[int] = Field(default=None, ge=0)
     bags_unloaded: Optional[int] = Field(default=None, ge=0)
-    gross_weight_mt: Optional[Decimal] = None
-    tare_weight_mt: Optional[Decimal] = None
-    net_weight_mt: Optional[Decimal] = None
+    gross_weight_mt: Optional[Decimal] = Field(default=None, ge=0)
+    tare_weight_mt: Optional[Decimal] = Field(default=None, ge=0)
+    net_weight_mt: Optional[Decimal] = Field(default=None, ge=0)
     status: Optional[str] = None
     discrepancy_notes: Optional[str] = None
     remarks: Optional[str] = None
@@ -345,6 +360,7 @@ class HandlingTransactionCreate(BaseModel):
 
 
 class HandlingTransactionUpdate(BaseModel):
+    expected_version: Optional[int] = Field(default=None, ge=1)
     actual_bags: Optional[int] = Field(default=None, ge=0)
     weight_mt: Optional[Decimal] = Field(default=None, ge=0)
     remarks: Optional[str] = None
@@ -394,8 +410,8 @@ class BillGenerateRequest(BaseModel):
     billing_period_from: date
     billing_period_to: date
     workslip_ids: List[int] = Field(min_length=1)
-    gst_percent: Optional[Decimal] = None
-    tds_percent: Optional[Decimal] = None
+    gst_percent: Optional[Decimal] = Field(default=None, ge=0, le=100)
+    tds_percent: Optional[Decimal] = Field(default=None, ge=0, le=100)
     other_statutory_deductions: Decimal = Field(default=Decimal("0.00"), ge=0)
     authorized_recoveries: Decimal = Field(default=Decimal("0.00"), ge=0)
     penalties: Decimal = Field(default=Decimal("0.00"), ge=0)

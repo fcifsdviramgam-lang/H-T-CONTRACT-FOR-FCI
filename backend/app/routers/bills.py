@@ -15,6 +15,7 @@ from app.security import require_admin, get_client_ip
 from app.services.billing import calculate_bill_totals
 from app.services.exports import generate_table_pdf, generate_table_excel
 from app.services.audit import write_audit_log
+from app.services.references import document_reference
 
 from app.services.workslip_photo import MAX_PHOTO_BYTES, PhotoUnavailable, scan_photo
 
@@ -98,9 +99,17 @@ def _generate_bill(payload: BillGenerateRequest, request: Request, admin: User, 
         if existing:
             return _serialize_bill(existing)
 
-    contract = db.query(Contract).filter(Contract.id == payload.contract_id).first()
+    contract = db.query(Contract).filter(Contract.id == payload.contract_id).with_for_update().first()
     if not contract:
         raise HTTPException(status_code=404, detail="Contract not found.")
+    if contract.contractor_id != payload.contractor_id or contract.depot_id not in (None, payload.depot_id):
+        raise HTTPException(400, 'Select the contractor and depot covered by this contract.')
+    if payload.billing_period_from > payload.billing_period_to:
+        raise HTTPException(400, 'Billing period is reversed.')
+    if payload.idempotency_key:
+        existing = db.query(Bill).filter(Bill.idempotency_key == payload.idempotency_key).first()
+        if existing:
+            return _serialize_bill(existing)
 
     workslips = (db.query(Workslip).filter(Workslip.id.in_(payload.workslip_ids))
                  .order_by(Workslip.id).with_for_update().all())
@@ -108,6 +117,8 @@ def _generate_bill(payload: BillGenerateRequest, request: Request, admin: User, 
         raise HTTPException(status_code=404, detail="One or more selected workslips were not found.")
 
     for ws in workslips:
+        if ws.depot_id != payload.depot_id:
+            raise HTTPException(400, 'All selected workslips must belong to the billing depot.')
         if ws.contractor_id != payload.contractor_id or ws.contract_id != payload.contract_id:
             raise HTTPException(status_code=400, detail=f"Workslip {ws.workslip_number} does not belong to the selected contractor/contract.")
         if ws.status != "APPROVED":
@@ -126,8 +137,7 @@ def _generate_bill(payload: BillGenerateRequest, request: Request, admin: User, 
                 detail=f"Duplicate billing prevented: workslip {ws.workslip_number} is already included in an active bill.",
             )
 
-    count = db.query(func.count(Bill.id)).scalar() or 0
-    bill_no = f"BILL-{payload.bill_date.strftime('%Y%m%d')}-{count + 1:04d}"
+    bill_no = document_reference('BILL', payload.bill_date)
 
     # Aggregate items by (schedule_item_number, activity_description, unit, rate)
     agg: dict[tuple, dict] = {}
@@ -323,13 +333,19 @@ def transition_bill_status(
     admin: User = Depends(require_admin),
     db: Session = Depends(get_db),
 ):
-    bill = db.query(Bill).filter(Bill.id == bill_id).first()
+    bill = db.query(Bill).filter(Bill.id == bill_id).with_for_update().first()
     if not bill:
         raise HTTPException(status_code=404, detail="Bill not found.")
     new_status = payload.status.upper()
     valid = {"DRAFT", "UNDER_VERIFICATION", "RETURNED", "APPROVED", "SUBMITTED_FOR_PAYMENT", "PARTIALLY_PAID", "PAID", "CANCELLED"}
     if new_status not in valid:
         raise HTTPException(status_code=400, detail="Invalid bill status.")
+    if bill.status == 'CANCELLED':
+        raise HTTPException(409, 'Cancelled bills are final. Create a new bill from eligible approved workslips.')
+    if new_status in ('PAID', 'PARTIALLY_PAID'):
+        raise HTTPException(400, 'Payment status is calculated from recorded payments.')
+    if new_status == 'CANCELLED' and Decimal(str(bill.paid_amount or 0)) > 0:
+        raise HTTPException(409, 'A bill with recorded payments requires an authorized reversal; it cannot be cancelled.')
 
     prev = {"status": bill.status}
     bill.status = new_status
@@ -369,9 +385,14 @@ def record_payment(
     admin: User = Depends(require_admin),
     db: Session = Depends(get_db),
 ):
-    bill = db.query(Bill).filter(Bill.id == bill_id).first()
+    bill = db.query(Bill).filter(Bill.id == bill_id).with_for_update().first()
     if not bill:
         raise HTTPException(status_code=404, detail="Bill not found.")
+    previous = db.query(Payment).filter(Payment.bill_id == bill.id, Payment.payment_reference == payload.payment_reference).first()
+    if previous:
+        if previous.amount != payload.amount or previous.payment_date != payload.payment_date or previous.payment_mode != payload.payment_mode:
+            raise HTTPException(409, 'This payment reference was already recorded with different details.')
+        return _serialize_bill(bill)
     if bill.status in ("DRAFT", "UNDER_VERIFICATION", "RETURNED", "CANCELLED"):
         raise HTTPException(status_code=400, detail=f"Cannot record payment on bill with status '{bill.status}'. Approve bill first.")
     remaining = Decimal(str(bill.net_payable_amount)) - Decimal(str(bill.paid_amount))

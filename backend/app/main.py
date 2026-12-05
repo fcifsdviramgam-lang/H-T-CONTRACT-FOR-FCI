@@ -1,12 +1,15 @@
 import os
+import asyncio
 from pathlib import Path
 from contextlib import asynccontextmanager
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Request, Depends
+from sqlalchemy import text
+from sqlalchemy.orm import Session
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from app.config import get_settings
-from app.database import Base, engine, SessionLocal
+from app.database import Base, engine, SessionLocal, get_db
 from app.bootstrap import bootstrap_system
 from app.routers import (
     auth,
@@ -32,6 +35,10 @@ settings = get_settings()
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
+    # Keep database-dependent request stages below the pool's capacity. Otherwise
+    # many authentication dependencies can hold every connection while waiting
+    # for route workers and dependency cleanup, starving the remaining requests.
+    _app.state.request_gate = asyncio.Semaphore(10)
     Base.metadata.create_all(bind=engine)
     db = SessionLocal()
     try:
@@ -48,11 +55,26 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
+
+class DatabaseRequestGate:
+    """Queue excess work asynchronously, retaining a permit through session cleanup."""
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope['type'] != 'http':
+            return await self.app(scope, receive, send)
+        async with scope['app'].state.request_gate:
+            await self.app(scope, receive, send)
+
+
+app.add_middleware(DatabaseRequestGate)
+
 origins = [o.strip() for o in settings.CORS_ORIGINS.split(",") if o.strip()]
 app.add_middleware(
     CORSMiddleware,
     allow_origins=origins if origins else ["*"],
-    allow_credentials=True,
+    allow_credentials="*" not in origins,
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -65,11 +87,17 @@ async def add_security_headers(request: Request, call_next):
     response.headers["X-Frame-Options"] = "DENY"
     response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
     response.headers["X-XSS-Protection"] = "1; mode=block"
+    if request.url.path.startswith('/api/') or request.url.path == '/health':
+        response.headers['Cache-Control'] = 'no-store'
     return response
 
 
 @app.get("/health", tags=["System"])
-def health_check():
+def health_check(db: Session = Depends(get_db)):
+    try:
+        db.execute(text('SELECT 1'))
+    except Exception:
+        return JSONResponse(status_code=503, content={"status": "unavailable"})
     return {"status": "ok", "app": settings.APP_NAME, "version": settings.APP_VERSION}
 
 
@@ -104,7 +132,9 @@ if FRONTEND_DIST.exists() and (FRONTEND_DIST / "index.html").exists():
     def serve_spa(full_path: str):
         if full_path.startswith("api/"):
             return JSONResponse(status_code=404, content={"detail": "API endpoint not found"})
-        candidate = FRONTEND_DIST / full_path
+        candidate = (FRONTEND_DIST / full_path).resolve()
+        if not candidate.is_relative_to(FRONTEND_DIST.resolve()):
+            return JSONResponse(status_code=404, content={"detail": "Not found"})
         if full_path and candidate.exists() and candidate.is_file():
             return FileResponse(str(candidate))
         return FileResponse(str(FRONTEND_DIST / "index.html"))

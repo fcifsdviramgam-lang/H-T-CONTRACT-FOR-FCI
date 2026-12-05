@@ -4,7 +4,7 @@ import { apiFetch, setToken } from "../services/api";
 import { AuthUser } from "../types";
 
 interface LoginPageProps {
-  onLoginSuccess: (user: AuthUser) => void;
+  onLoginSuccess: (user: AuthUser) => void | Promise<void>;
 }
 
 export const LoginPage: React.FC<LoginPageProps> = ({ onLoginSuccess }) => {
@@ -25,7 +25,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLoginSuccess }) => {
         body: JSON.stringify({ username, password }),
       });
       setToken(res.access_token);
-      onLoginSuccess(res.user);
+      await onLoginSuccess(res.user);
     } catch (err: any) {
       setError(err.message || "Sign in failed.");
     } finally {

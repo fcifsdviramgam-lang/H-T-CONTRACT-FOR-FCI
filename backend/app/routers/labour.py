@@ -16,6 +16,7 @@ from app.models import (
 from app.schemas import LabourerCreate, GangCreate, GangMemberTransfer, AttendanceEntry, BulkAttendanceRequest
 from app.security import get_current_user, get_client_ip
 from app.services.audit import write_audit_log
+from app.security import get_allowed_contractor_ids, enforce_contractor_access, enforce_depot_access, get_allowed_depot_ids, require_module_permission
 
 router = APIRouter(prefix="/api/v1/labour", tags=["Labour & Gang Management"])
 
@@ -23,6 +24,9 @@ router = APIRouter(prefix="/api/v1/labour", tags=["Labour & Gang Management"])
 @router.get("/labourers")
 def list_labourers(gang_id: int | None = None, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     q = db.query(Labourer).filter(Labourer.is_active == True)
+    allowed = get_allowed_contractor_ids(db, current_user)
+    if allowed is not None:
+        q = q.filter(Labourer.contractor_id.in_(allowed))
     if gang_id:
         q = q.filter(Labourer.current_gang_id == gang_id)
     return [
@@ -43,6 +47,8 @@ def list_labourers(gang_id: int | None = None, current_user: User = Depends(get_
 
 @router.post("/labourers", status_code=201)
 def create_labourer(payload: LabourerCreate, request: Request, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    require_module_permission('labour')(current_user)
+    enforce_contractor_access(db, current_user, payload.contractor_id)
     code = payload.labour_code.strip().upper()
     if db.query(Labourer).filter(Labourer.labour_code == code).first():
         raise HTTPException(status_code=409, detail="Labour ID already exists.")
@@ -76,6 +82,11 @@ def create_labourer(payload: LabourerCreate, request: Request, current_user: Use
 @router.get("/gangs")
 def list_gangs(availability_status: str | None = None, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     q = db.query(LabourGang).filter(LabourGang.is_active == True)
+    allowed = get_allowed_contractor_ids(db, current_user)
+    depots = get_allowed_depot_ids(current_user)
+    if allowed is not None:
+        from sqlalchemy import or_
+        q = q.filter(LabourGang.contractor_id.in_(allowed), or_(LabourGang.assigned_depot_id.is_(None), LabourGang.assigned_depot_id.in_(depots)))
     if availability_status:
         q = q.filter(LabourGang.availability_status == availability_status.upper())
     return [
@@ -98,6 +109,10 @@ def list_gangs(availability_status: str | None = None, current_user: User = Depe
 
 @router.post("/gangs", status_code=201)
 def create_gang(payload: GangCreate, request: Request, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    require_module_permission('labour')(current_user)
+    enforce_contractor_access(db, current_user, payload.contractor_id)
+    if payload.assigned_depot_id is not None:
+        enforce_depot_access(current_user, payload.assigned_depot_id)
     code = payload.gang_code.strip().upper()
     if db.query(LabourGang).filter(LabourGang.gang_code == code).first():
         raise HTTPException(status_code=409, detail="Gang code already exists.")
@@ -125,6 +140,13 @@ def transfer_labourer_gang(payload: GangMemberTransfer, request: Request, curren
     target = db.query(LabourGang).filter(LabourGang.id == payload.target_gang_id).first()
     if not lab or not target:
         raise HTTPException(status_code=404, detail="Labourer or target gang not found.")
+    require_module_permission('labour')(current_user)
+    enforce_contractor_access(db, current_user, lab.contractor_id)
+    enforce_contractor_access(db, current_user, target.contractor_id)
+    if lab.contractor_id != target.contractor_id:
+        raise HTTPException(400, 'Gang membership must stay within the same contractor.')
+    if target.assigned_depot_id is not None:
+        enforce_depot_access(current_user, target.assigned_depot_id)
 
     now = datetime.utcnow()
     old_gang_id = lab.current_gang_id
@@ -171,6 +193,11 @@ def transfer_labourer_gang(payload: GangMemberTransfer, request: Request, curren
 
 @router.post("/attendance", status_code=201)
 def mark_attendance(payload: AttendanceEntry, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    require_module_permission('labour')(current_user)
+    labourer = db.get(Labourer, payload.labourer_id)
+    if not labourer:
+        raise HTTPException(404, 'Labourer not found.')
+    enforce_contractor_access(db, current_user, labourer.contractor_id)
     existing = (
         db.query(LabourAttendance)
         .filter(
@@ -208,6 +235,13 @@ def mark_attendance(payload: AttendanceEntry, current_user: User = Depends(get_c
 
 @router.post("/attendance/bulk", status_code=201)
 def mark_bulk_gang_attendance(payload: BulkAttendanceRequest, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    require_module_permission('labour')(current_user)
+    gang = db.get(LabourGang, payload.gang_id)
+    if not gang:
+        raise HTTPException(404, 'Gang not found.')
+    enforce_contractor_access(db, current_user, gang.contractor_id)
+    if gang.assigned_depot_id is not None:
+        enforce_depot_access(current_user, gang.assigned_depot_id)
     labourers = db.query(Labourer).filter(Labourer.current_gang_id == payload.gang_id, Labourer.is_active == True).all()
     count = 0
     for lab in labourers:
@@ -255,6 +289,9 @@ def gang_productivity(
         HandlingTransaction.gang_id.isnot(None),
         HandlingTransaction.approval_status != "CANCELLED",
     )
+    allowed = get_allowed_depot_ids(current_user)
+    if allowed is not None:
+        q = q.filter(HandlingTransaction.depot_id.in_(allowed))
     if date_from:
         q = q.filter(HandlingTransaction.transaction_date >= date_from)
     if date_to:

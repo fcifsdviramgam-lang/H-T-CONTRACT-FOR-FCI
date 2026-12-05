@@ -2,13 +2,19 @@ import os
 import tempfile
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, event
+from sqlalchemy.engine import make_url
 from sqlalchemy.orm import sessionmaker
 
 # Configure isolated test environment BEFORE importing app modules
 _tmp_db = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
 _tmp_db.close()
-os.environ["DATABASE_URL"] = f"sqlite:///{_tmp_db.name}"
+_test_url = os.environ.get('HT_TEST_DATABASE_URL', f"sqlite:///{_tmp_db.name}")
+if not _test_url.startswith('sqlite'):
+    _url = make_url(_test_url)
+    if _url.host not in ('127.0.0.1', 'localhost') or not (_url.database or '').startswith('ht_test_'):
+        raise RuntimeError('Tests may reset only a loopback database named ht_test_*.')
+os.environ["DATABASE_URL"] = _test_url
 os.environ["SECRET_KEY"] = "test-only-secret-key-not-for-production-use-1234567890"
 os.environ["DEFAULT_ADMIN_USERNAME"] = "admin"
 os.environ["DEFAULT_ADMIN_PASSWORD"] = "AdminPass@123"
@@ -23,7 +29,11 @@ from app.security import _login_attempts  # noqa: E402
 @pytest.fixture(scope="function")
 def db_session():
     _login_attempts.clear()
-    engine = create_engine(f"sqlite:///{_tmp_db.name}", connect_args={"check_same_thread": False}, future=True)
+    engine = create_engine(_test_url, connect_args={"check_same_thread": False} if _test_url.startswith('sqlite') else {}, future=True)
+    if _test_url.startswith('sqlite'):
+        @event.listens_for(engine, 'connect')
+        def enable_foreign_keys(connection, _):
+            connection.execute('PRAGMA foreign_keys=ON')
     Base.metadata.drop_all(bind=engine)
     Base.metadata.create_all(bind=engine)
     TestingSession = sessionmaker(autocommit=False, autoflush=False, bind=engine, future=True)
@@ -117,13 +127,17 @@ def seeded_env(client: TestClient):
         json={
             "username": "field1",
             "full_name": "Field Operator One",
-            "temporary_password": "FieldPass@123",
+            "temporary_password": "TemporaryField@123",
             "role_code": "FIELD_USER",
             "module_permissions": ["dashboard", "receipt", "issue", "labour", "truck"],
             "locations": [{"depot_id": depot["id"], "railway_siding_id": siding["id"]}],
         },
     ).json()
-    field_tok = login_token(client, "field1", "FieldPass@123")
+    temporary_token = login_token(client, "field1", "TemporaryField@123")
+    changed = client.post('/api/v1/auth/change-password', headers=auth_headers(temporary_token),
+                          json={'current_password': 'TemporaryField@123', 'new_password': 'FieldPass@123'})
+    assert changed.status_code == 200, changed.text
+    field_tok = changed.json()['access_token']
     fh = auth_headers(field_tok)
 
     return {
