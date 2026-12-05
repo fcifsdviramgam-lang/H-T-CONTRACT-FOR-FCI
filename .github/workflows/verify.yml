@@ -7,6 +7,7 @@ permissions:
   contents: read
 jobs:
   backend:
+    timeout-minutes: 15
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -30,11 +31,12 @@ jobs:
         working-directory: backend
         env:
           HT_TEST_DATABASE_URL: postgresql+psycopg2://audit_user:isolated-ci-only@127.0.0.1:5432/ht_test_ci
-        run: pytest -q --junitxml=test-results.xml --cov=app --cov-report=term-missing
+        run: pytest -vv -o faulthandler_timeout=90 --junitxml=test-results.xml --cov=app --cov-report=term-missing
       - run: pip-audit
       - name: Docker application build
         run: docker build -t ht-contract-ci .
   frontend:
+    timeout-minutes: 10
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

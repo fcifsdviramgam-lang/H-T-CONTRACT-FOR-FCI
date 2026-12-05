@@ -154,7 +154,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ user, masters, lan
   return (
     <div className="space-y-5">
       {/* Filters */}
-      <div className="bg-white rounded-xl border border-slate-200 p-4 flex flex-wrap items-end gap-3">
+      <div className="bg-white rounded-xl border border-slate-200 p-4 flex flex-wrap items-end gap-3 [&>*]:min-w-0 [&>*]:max-w-full [&_select]:max-w-full [&_input]:max-w-full">
         <div>
           <label className="block text-xs font-medium text-slate-600 mb-1">Date</label>
           <input type="date" aria-label="Dashboard date" value={dateFilter} onChange={(e) => setDateFilter(e.target.value)} className="h-10 px-3 rounded-lg border border-slate-300 text-sm" />

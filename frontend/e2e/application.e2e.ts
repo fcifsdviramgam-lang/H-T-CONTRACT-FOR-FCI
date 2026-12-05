@@ -53,6 +53,7 @@ test('contract saved in Masters appears in Receipt and survives refresh', async 
 test('authenticated dashboard fits requested viewport sizes', async ({ page }) => {
   await signIn(page);
   await expect(page.getByRole('button', { name: 'Refresh access', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: /Receipt Bags \(selected date\)/ })).toBeVisible();
   for (const width of [320, 375, 390, 768, 1024, 1366, 1920]) {
     await page.setViewportSize({ width, height: 900 });
     await page.evaluate(() => document.fonts.ready);
