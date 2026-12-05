@@ -1,0 +1,13 @@
+{
+  "checked_utc": "2026-12-05T12:07:43.517443+00:00",
+  "status": "PASS",
+  "health": {
+    "status": "ok",
+    "app": "H&T Contract of FCI",
+    "version": "1.0.0"
+  },
+  "optional_expiry_schema_present": true,
+  "receipt_expiry_label_in_published_bundle": true,
+  "javascript": "/assets/index-Mpl8GXGZ.js",
+  "production_operational_writes": false
+}
