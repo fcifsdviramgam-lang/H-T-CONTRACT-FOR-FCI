@@ -1,4 +1,5 @@
 import io
+from html import escape
 from datetime import datetime
 from typing import List, Dict, Any
 from openpyxl import Workbook
@@ -43,12 +44,12 @@ def generate_table_pdf(
     cell_style = ParagraphStyle("CellCustom", parent=styles["Normal"], fontSize=8, leading=10)
 
     story = [
-        Paragraph(title, title_style),
-        Paragraph(subtitle, sub_style),
+        Paragraph(escape(title), title_style),
+        Paragraph(escape(subtitle), sub_style),
     ]
 
     if metadata_rows:
-        meta_tbl = Table(metadata_rows, hAlign="LEFT")
+        meta_tbl = Table([[Paragraph(escape(str(v)), cell_style) for v in row] for row in metadata_rows], hAlign="LEFT")
         meta_tbl.setStyle(
             TableStyle([
                 ("FONTNAME", (0, 0), (-1, -1), "Helvetica"),
@@ -64,11 +65,11 @@ def generate_table_pdf(
         )
         story.extend([meta_tbl, Spacer(1, 8)])
 
-    table_data = [[Paragraph(f"<b>{h}</b>", cell_style) for h in headers]]
+    table_data = [[Paragraph(f"<b>{escape(str(h))}</b>", cell_style) for h in headers]]
     for r in rows:
-        table_data.append([Paragraph(str(v if v is not None else ""), cell_style) for v in r])
+        table_data.append([Paragraph(escape(str(v if v is not None else "")), cell_style) for v in r])
     if totals_row:
-        table_data.append([Paragraph(f"<b>{v}</b>", cell_style) for v in totals_row])
+        table_data.append([Paragraph(f"<b>{escape(str(v))}</b>", cell_style) for v in totals_row])
 
     usable_w = A4[0] - 28 * mm
     col_w = usable_w / max(1, len(headers))
@@ -170,6 +171,11 @@ def generate_table_excel(
     ws.page_setup.paperSize = ws.PAPERSIZE_A4
     ws.page_setup.orientation = ws.ORIENTATION_LANDSCAPE if len(headers) > 7 else ws.ORIENTATION_PORTRAIT
 
+    # Every text surface, including metadata and totals, may contain user input.
+    for row in ws:
+        for cell in row:
+            if isinstance(cell.value, str) and cell.value.lstrip().startswith(('=', '+', '-', '@')):
+                cell.value = "'" + cell.value
     buf = io.BytesIO()
     wb.save(buf)
     return buf.getvalue()

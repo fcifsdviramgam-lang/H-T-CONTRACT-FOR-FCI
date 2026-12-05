@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { apiFetch, getToken, setToken, syncOfflineQueue } from "./services/api";
-import { getOfflineQueue } from "./services/offlineQueue";
+import { getOfflineQueue, setOfflineOwner } from "./services/offlineQueue";
 import { AuthUser, Language, MasterBundle } from "./types";
 import { Layout } from "./components/Layout";
 import { LoginPage } from "./pages/LoginPage";
@@ -61,20 +61,30 @@ export default function App() {
     }
     apiFetch<AuthUser>("/api/v1/auth/me")
       .then((u) => {
+        setOfflineOwner(u.id);
+        setOfflineCount(getOfflineQueue().length);
         setUser(u);
-        return loadMasters();
+        if (!u.must_change_password) return loadMasters();
       })
-      .catch(() => setToken(null))
+      .catch(() => { setToken(null); setUser(null); setMasters(EMPTY_MASTERS); })
       .finally(() => setCheckingAuth(false));
   }, []);
 
   const handleLogin = async (u: AuthUser) => {
+    setOfflineOwner(u.id);
+    setOfflineCount(getOfflineQueue().length);
+    if (!u.must_change_password) await loadMasters();
     setUser(u);
-    await loadMasters();
   };
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
+    try {
+      await apiFetch('/api/v1/auth/logout', { method: 'POST' });
+    } catch {
+      // Local sign-out remains available when the network or session is unavailable.
+    }
     setToken(null);
+    setOfflineOwner(null);
     setUser(null);
     setMasters(EMPTY_MASTERS);
     setActiveTab("dashboard");
@@ -104,13 +114,15 @@ export default function App() {
     e.preventDefault();
     setPwdErr("");
     try {
-      await apiFetch("/api/v1/auth/change-password", {
+      const result = await apiFetch<{ access_token: string }>("/api/v1/auth/change-password", {
         method: "POST",
         body: JSON.stringify({ current_password: curPwd, new_password: newPwd }),
       });
+      setToken(result.access_token);
       setCurPwd("");
       setNewPwd("");
       setUser((prev) => (prev ? { ...prev, must_change_password: false } : null));
+      await loadMasters();
     } catch (err: any) {
       setPwdErr(err.message);
     }

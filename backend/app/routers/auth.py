@@ -54,7 +54,6 @@ def login(payload: LoginRequest, request: Request, db: Session = Depends(get_db)
 
     user = db.query(User).filter(User.username == payload.username.strip()).first()
     if not user or not verify_password(payload.password, user.password_hash):
-        record_failed_login(rate_key)
         write_audit_log(
             db,
             user=user,
@@ -93,6 +92,15 @@ def get_me(current_user: User = Depends(get_current_user)):
     return _serialize_user(current_user)
 
 
+@router.post('/logout')
+def logout(request: Request, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    current_user.session_version += 1
+    write_audit_log(db, user=current_user, action='USER_LOGOUT', entity_type='AUTH', entity_id=current_user.id,
+                    ip_address=get_client_ip(request))
+    db.commit()
+    return {'message': 'All sessions signed out.'}
+
+
 @router.post("/change-password")
 def change_password(
     payload: ChangePasswordRequest,
@@ -113,4 +121,4 @@ def change_password(
         ip_address=get_client_ip(request),
     )
     db.commit()
-    return {"message": "Password updated successfully."}
+    return {"message": "Password updated successfully.", "access_token": create_access_token(current_user), "token_type": "bearer"}

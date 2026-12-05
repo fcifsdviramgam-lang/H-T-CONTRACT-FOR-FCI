@@ -11,7 +11,7 @@ def test_module_auth_password_change_and_user_lifecycle(client, seeded_env):
     # Admin lists users and suspends/reactivates field1
     users = client.get("/api/v1/users", headers=ah).json()
     field_u = next(u for u in users if u["username"] == "field1")
-    assert field_u["must_change_password"] is True
+    assert field_u["must_change_password"] is False  # Fixture completed the first-login password workflow.
 
     # Suspend field1 -> token must be rejected with 403
     r_susp = client.patch(f"/api/v1/users/{field_u['id']}", headers=ah, json={"status": "SUSPENDED"})
@@ -20,6 +20,8 @@ def test_module_auth_password_change_and_user_lifecycle(client, seeded_env):
 
     # Reactivate field1
     client.patch(f"/api/v1/users/{field_u['id']}", headers=ah, json={"status": "ACTIVE"})
+    from tests.conftest import auth_headers, login_token
+    fh = auth_headers(login_token(client, 'field1', 'FieldPass@123'))
     assert client.get("/api/v1/auth/me", headers=fh).status_code == 200
 
     # Field user changes temporary password
@@ -29,6 +31,8 @@ def test_module_auth_password_change_and_user_lifecycle(client, seeded_env):
         json={"current_password": "FieldPass@123", "new_password": "NewFieldPass@456"},
     )
     assert r_cp.status_code == 200
+    # Password changes revoke old bearer tokens; continue with the replacement session.
+    fh = {"Authorization": f"Bearer {r_cp.json()['access_token']}"}
     me = client.get("/api/v1/auth/me", headers=fh).json()
     assert me["must_change_password"] is False
 
@@ -497,5 +501,5 @@ def test_logic_gang_release_and_returned_operation_unlock(client, seeded_env):
     assert client.patch(f"/api/v1/operations/transactions/{tx['id']}", headers=fh, json={"actual_bags": 500}).status_code == 403
 
     client.post(f"/api/v1/operations/{op['id']}/workflow", headers=ah, json={"action": "RETURNED", "remarks": "Please fix bag tally"})
-    fixed = client.patch(f"/api/v1/operations/transactions/{tx['id']}", headers=fh, json={"actual_bags": 500})
+    fixed = client.patch(f"/api/v1/operations/transactions/{tx['id']}", headers=fh, json={"expected_version": 1, "actual_bags": 500})
     assert fixed.status_code == 200 and fixed.json()["actual_bags"] == 500

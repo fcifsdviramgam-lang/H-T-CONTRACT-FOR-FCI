@@ -2,9 +2,10 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError
 from app.database import get_db
-from app.models import Contract, ContractRate, ContractRateRevision, Contractor, Depot, RailwaySiding, User
+from app.models import Contract, ContractRate, ContractRateRevision, Contractor, Depot, RailwaySiding, User, HandlingActivityType
 from app.schemas import ContractCreate, ContractRateCreate, ContractRateRevise
-from app.security import get_current_user, require_admin, get_client_ip
+from app.security import get_current_user, require_admin, get_client_ip, get_allowed_depot_ids, enforce_depot_access
+from sqlalchemy import or_
 from app.services.billing import compute_effective_rate
 from app.services.audit import write_audit_log
 
@@ -13,7 +14,11 @@ router = APIRouter(prefix="/api/v1/contracts", tags=["Contracts & Rates"])
 
 @router.get("")
 def list_contracts(current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    rows = db.query(Contract).order_by(Contract.id.desc()).all()
+    q = db.query(Contract)
+    allowed = get_allowed_depot_ids(current_user)
+    if allowed is not None:
+        q = q.filter(or_(Contract.depot_id.in_(allowed), Contract.depot_id.is_(None))) if allowed else q.filter(Contract.id == -1)
+    rows = q.order_by(Contract.id.desc()).all()
     return [
         {
             "id": c.id,
@@ -105,6 +110,13 @@ def create_contract(
 
 @router.get("/{contract_id}/rates")
 def list_contract_rates(contract_id: int, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    contract = db.get(Contract, contract_id)
+    if not contract:
+        raise HTTPException(404, 'Contract not found.')
+    if contract.depot_id is not None:
+        enforce_depot_access(current_user, contract.depot_id)
+    elif get_allowed_depot_ids(current_user) == []:
+        raise HTTPException(403, 'No assigned location.')
     rates = db.query(ContractRate).filter(ContractRate.contract_id == contract_id).order_by(ContractRate.schedule_item_number).all()
     return [
         {
@@ -137,6 +149,18 @@ def create_contract_rate(
     admin: User = Depends(require_admin),
     db: Session = Depends(get_db),
 ):
+    contract = db.query(Contract).filter_by(id=payload.contract_id).with_for_update().first()
+    activity = db.get(HandlingActivityType, payload.activity_type_id)
+    if not contract or not activity:
+        raise HTTPException(400, 'Select an existing contract and activity.')
+    if payload.effective_from < contract.commencement_date or payload.effective_from > contract.expiry_date or (payload.effective_to and payload.effective_to > contract.expiry_date):
+        raise HTTPException(400, 'Rate period must be within the contract period.')
+    overlap = db.query(ContractRate.id).filter(
+        ContractRate.contract_id == contract.id, ContractRate.activity_type_id == activity.id,
+        ContractRate.effective_from <= (payload.effective_to or contract.expiry_date),
+        or_(ContractRate.effective_to.is_(None), ContractRate.effective_to >= payload.effective_from)).first()
+    if overlap:
+        raise HTTPException(409, 'A rate already covers this activity and period. Use the rate revision workflow.')
     eff = compute_effective_rate(payload.base_rate, payload.rate_mode, payload.sor_percent_adjustment)
     rate = ContractRate(
         contract_id=payload.contract_id,
@@ -180,6 +204,10 @@ def revise_contract_rate(
     rate = db.query(ContractRate).filter(ContractRate.id == rate_id).first()
     if not rate:
         raise HTTPException(status_code=404, detail="Contract rate not found.")
+    db.query(Contract).filter_by(id=rate.contract_id).with_for_update().one()
+    db.refresh(rate)
+    if not rate.is_active or payload.effective_from > rate.contract.expiry_date:
+        raise HTTPException(409, 'Revise the current active rate within its contract period.')
     if payload.effective_from <= rate.effective_from:
         raise HTTPException(status_code=400, detail=f"Revision effective_from ({payload.effective_from}) must be strictly after existing rate effective_from ({rate.effective_from}).")
 

@@ -90,6 +90,7 @@ def update_user(
         if payload.status not in ("ACTIVE", "INACTIVE", "SUSPENDED"):
             raise HTTPException(status_code=400, detail="Invalid status.")
         user.status = payload.status
+        user.session_version += 1
     if payload.module_permissions is not None:
         user.module_permissions = payload.module_permissions
     if payload.preferred_language is not None:

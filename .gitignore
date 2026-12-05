@@ -9,3 +9,8 @@ node_modules/
 frontend/dist/
 *.db
 uploads/
+audit-local/
+.coverage
+coverage.json
+*.dump
+*.backup

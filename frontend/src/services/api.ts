@@ -24,13 +24,24 @@ export async function apiFetch<T = any>(
     headers["Content-Type"] = "application/json";
   }
 
+  let requestBody = options.body;
+  if (options.queueOfflineOnFail && options.method === 'POST' && typeof requestBody === 'string') {
+    const payload = JSON.parse(requestBody);
+    payload.idempotency_key ||= crypto.randomUUID();
+    requestBody = JSON.stringify(payload);
+  }
+  let receivedResponse = false;
+
   try {
-    const res = await fetch(path, { ...options, headers });
+    const res = await fetch(path, { ...options, body: requestBody, headers });
+    receivedResponse = true;
     if (!res.ok) {
       let msg = `HTTP ${res.status}`;
       try {
         const err = await res.json();
-        msg = err.detail || JSON.stringify(err);
+        msg = Array.isArray(err.detail)
+          ? err.detail.map((entry: { loc?: (string | number)[]; msg?: string }) => `${(entry.loc || []).filter((part) => part !== 'body').join('.')}: ${entry.msg || 'Invalid value'}`).join('; ')
+          : typeof err.detail === 'string' ? err.detail : JSON.stringify(err);
       } catch {
         // fallback
       }
@@ -43,13 +54,13 @@ export async function apiFetch<T = any>(
     if (
       options.queueOfflineOnFail &&
       (options.method === "POST" || options.method === "PATCH") &&
-      typeof options.body === "string" &&
-      !navigator.onLine
+      typeof requestBody === "string" &&
+      !receivedResponse
     ) {
       enqueueOfflineItem({
         endpoint: path,
         method: options.method,
-        payload: JSON.parse(options.body),
+        payload: JSON.parse(requestBody),
         label: options.offlineLabel || path,
       });
       return { queuedOffline: true } as unknown as T;

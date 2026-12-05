@@ -60,6 +60,7 @@ class User(Base):
     role_id = Column(Integer, ForeignKey("roles.id"), nullable=False)
     status = Column(String(20), nullable=False, default="ACTIVE")  # ACTIVE, INACTIVE, SUSPENDED
     must_change_password = Column(Boolean, default=False, nullable=False)
+    session_version = Column(Integer, default=1, server_default='1', nullable=False)
     module_permissions = Column(JSON, default=list, nullable=False)  # e.g. ["receipt", "issue", "labour", "truck"]
     preferred_language = Column(String(10), default="en", nullable=False)
     last_login_at = Column(DateTime, nullable=True)
@@ -535,6 +536,7 @@ class PhysicalMovement(Base):
     __tablename__ = "physical_movements"
 
     id = Column(Integer, primary_key=True, index=True)
+    handling_transaction_id = Column(Integer, ForeignKey('handling_transactions.id'), unique=True, nullable=True)
     operation_id = Column(Integer, ForeignKey("operations.id", ondelete="CASCADE"), nullable=False, index=True)
     movement_kind = Column(String(20), nullable=False)  # RECEIPT, ISSUE
     movement_date = Column(Date, nullable=False, index=True)

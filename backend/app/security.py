@@ -1,4 +1,7 @@
 import time
+import hashlib
+import hmac
+from threading import Lock
 from collections import defaultdict, deque
 from datetime import datetime, timedelta
 from typing import Optional, List
@@ -9,12 +12,14 @@ from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from sqlalchemy.orm import Session
 from app.config import get_settings
 from app.database import get_db
-from app.models import Operation, RailwayRake, RailwayWagon, TruckTrip, User
+from app.models import Contract, Operation, RailwayRake, RailwayWagon, TruckTrip, User
+from sqlalchemy import or_
 
 bearer_scheme = HTTPBearer(auto_error=False)
 
 # In-memory sliding window rate limiter keyed by (ip, username)
 _login_attempts: dict[str, deque] = defaultdict(deque)
+_login_lock = Lock()
 
 
 def hash_password(plain_password: str) -> str:
@@ -33,14 +38,19 @@ def check_login_rate_limit(key: str) -> None:
     settings = get_settings()
     now = time.time()
     window = settings.LOGIN_RATE_LIMIT_WINDOW_SECONDS
-    dq = _login_attempts[key]
-    while dq and now - dq[0] > window:
-        dq.popleft()
-    if len(dq) >= settings.LOGIN_RATE_LIMIT_MAX_ATTEMPTS:
-        raise HTTPException(
-            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail="Too many failed login attempts. Please wait before trying again.",
-        )
+    with _login_lock:
+        dq = _login_attempts[key]
+        while dq and now - dq[0] > window:
+            dq.popleft()
+        if len(dq) >= settings.LOGIN_RATE_LIMIT_MAX_ATTEMPTS:
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail="Too many failed login attempts. Please wait before trying again.",
+            )
+        # Reserve the attempt before hashing so parallel requests cannot all pass the check.
+        dq.append(now)
+        while len(_login_attempts) > 10000:
+            _login_attempts.pop(next(iter(_login_attempts)))
 
 
 def record_failed_login(key: str) -> None:
@@ -48,7 +58,8 @@ def record_failed_login(key: str) -> None:
 
 
 def clear_login_attempts(key: str) -> None:
-    _login_attempts.pop(key, None)
+    with _login_lock:
+        _login_attempts.pop(key, None)
 
 
 def create_access_token(user: User) -> str:
@@ -60,11 +71,16 @@ def create_access_token(user: User) -> str:
         "role": user.role.code if user.role else "FIELD_USER",
         "exp": expire,
         "iat": datetime.utcnow(),
+        # Changing/resetting the stored password immediately invalidates older sessions.
+        # Do not put the password hash itself in a publicly readable JWT payload.
+        "pwd": hmac.new(settings.SECRET_KEY.encode(), user.password_hash.encode(), hashlib.sha256).hexdigest(),
+        "sv": user.session_version,
     }
     return jwt.encode(payload, settings.SECRET_KEY, algorithm=settings.JWT_ALGORITHM)
 
 
 def get_current_user(
+    request: Request,
     credentials: Optional[HTTPAuthorizationCredentials] = Depends(bearer_scheme),
     db: Session = Depends(get_db),
 ) -> User:
@@ -94,6 +110,11 @@ def get_current_user(
             status_code=status.HTTP_403_FORBIDDEN,
             detail=f"Account is {user.status.lower()}. Contact Administrator.",
         )
+    fingerprint = hmac.new(settings.SECRET_KEY.encode(), user.password_hash.encode(), hashlib.sha256).hexdigest()
+    if payload.get('sv') != user.session_version or not isinstance(payload.get("pwd"), str) or not hmac.compare_digest(payload["pwd"], fingerprint):
+        raise HTTPException(status_code=401, detail="Session expired. Please sign in again.")
+    if user.must_change_password and request.url.path not in ('/api/v1/auth/me', '/api/v1/auth/change-password', '/api/v1/auth/logout'):
+        raise HTTPException(403, 'Change your temporary password before using the application.')
     return user
 
 
@@ -143,16 +164,32 @@ def enforce_depot_access(user: User, depot_id: int) -> None:
         )
 
 
+def get_allowed_contractor_ids(db: Session, user: User):
+    depots = get_allowed_depot_ids(user)
+    if depots is None:
+        return None
+    if not depots:
+        return []
+    return [row[0] for row in db.query(Contract.contractor_id).filter(
+        or_(Contract.depot_id.in_(depots), Contract.depot_id.is_(None))).distinct()]
+
+
+def enforce_contractor_access(db: Session, user: User, contractor_id: int):
+    allowed = get_allowed_contractor_ids(db, user)
+    if allowed is not None and contractor_id not in allowed:
+        raise HTTPException(403, 'This contractor is outside your assigned locations.')
+
+
 def get_client_ip(request: Request) -> str:
-    forwarded = request.headers.get("X-Forwarded-For")
-    if forwarded:
-        return forwarded.split(",")[0].strip()
+    # Uvicorn resolves trusted proxy headers. Raw client-supplied headers are not proof of identity.
     return request.client.host if request.client else "unknown"
 
 
 def enforce_operation_access(user: User, operation: Operation) -> None:
     enforce_depot_access(user, operation.depot_id)
     if get_allowed_depot_ids(user) is not None:
+        if operation.operation_kind.lower() not in (user.module_permissions or []):
+            raise HTTPException(403, "You do not have permission for this operation module.")
         creator = operation.created_by
         if not creator or not creator.role or creator.role.code != "ADMIN":
             raise HTTPException(403, "Field users can work only on operations created by an administrator.")

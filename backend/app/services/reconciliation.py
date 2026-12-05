@@ -28,7 +28,8 @@ def reconcile_wagon(db: Session, wagon: RailwayWagon) -> dict:
     ) or Decimal("0.0000")
 
     # Never overwrite actual_bags with expected_bags; only reflect recorded physical movements when present
-    if phys_bags > 0:
+    movement_count = db.query(func.count(PhysicalMovement.id)).filter(PhysicalMovement.wagon_id == wagon.id).scalar()
+    if movement_count:
         wagon.actual_bags = int(phys_bags)
         wagon.actual_weight_mt = Decimal(str(phys_wt))
 
