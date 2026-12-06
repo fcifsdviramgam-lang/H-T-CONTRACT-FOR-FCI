@@ -66,3 +66,12 @@ The source uses backend role checks and location scoping, but the requested mult
 6. Plan tenant isolation and role expansion only after the single-contractor data and billing model is reliable; do not open public signup until cross-tenant tests and security review pass.
 
 The branch can be reviewed safely. Promoting it to `main` would trigger Render's automatic deployment, so production release remains pending the backup/recovery and contractual rate gates in the user's brief.
+
+## GitHub references
+
+Draft review: [PR #23](https://github.com/fcifsdviramgam-lang/H-T-CONTRACT-FOR-FCI/pull/23), branch `fix/partial-master-refresh`.
+
+- `3a820c7` — contract master refresh resilience and five-module frontend regression.
+- `7b3923a` — Gandhidham MTF matrix and Item 7 arithmetic tests.
+- `b881adb` — configured truck capacity gate and API regression.
+- `20e97d7` — this assessment and release boundaries.
