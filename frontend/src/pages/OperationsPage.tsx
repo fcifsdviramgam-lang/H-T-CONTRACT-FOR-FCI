@@ -38,6 +38,9 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({ kind, user, mast
   const [receiptWork, setReceiptWork] = useState<ReceiptGangWork | null>(null);
   const [gangs, setGangs] = useState<any[]>([]);
   const [trucks, setTrucks] = useState<any[]>([]);
+  const [supportListsLoading, setSupportListsLoading] = useState(false);
+  const [supportListsUnavailable, setSupportListsUnavailable] = useState<string[]>([]);
+  const supportListsRequest = useRef(0);
   const [msg, setMsg] = useState("");
   const [err, setErr] = useState("");
 
@@ -112,17 +115,29 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({ kind, user, mast
   const [allocActivityId, setAllocActivityId] = useState("");
   const [allocPlannedBags, setAllocPlannedBags] = useState("500");
 
+  const loadSupportingLists = async () => {
+    const request = ++supportListsRequest.current;
+    setSupportListsLoading(true);
+    const [gangList, truckList] = await Promise.allSettled([
+      apiFetch<any[]>("/api/v1/labour/gangs"),
+      apiFetch<any[]>("/api/v1/trucks"),
+    ]);
+    if (request !== supportListsRequest.current) return;
+    setGangs(gangList.status === "fulfilled" ? gangList.value : []);
+    setTrucks(truckList.status === "fulfilled" ? truckList.value : []);
+    setSupportListsUnavailable([
+      ...(gangList.status === "rejected" ? ["gang"] : []),
+      ...(truckList.status === "rejected" ? ["truck"] : []),
+    ]);
+    setSupportListsLoading(false);
+  };
+
   const loadList = async () => {
     // Operations are the primary content of this page. Keep them visible even
     // when a field user's permissions block an optional gang or truck list.
     const opList = await apiFetch<any[]>(`/api/v1/operations?operation_kind=${kind}`);
     setOps(opList);
-    const [gList, tList] = await Promise.all([
-      apiFetch<any[]>("/api/v1/labour/gangs").catch(() => []),
-      apiFetch<any[]>("/api/v1/trucks").catch(() => []),
-    ]);
-    setGangs(gList);
-    setTrucks(tList);
+    await loadSupportingLists();
   };
 
   const loadSelected = async (opId: number) => {
@@ -651,6 +666,12 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({ kind, user, mast
             <h4 className="text-sm font-bold text-slate-800 flex items-center gap-2">
               <Activity className="w-4 h-4 text-fci-700" /> {kind === "RECEIPT" ? "Wagon, Gang Allotment and Work Done" : "Gang-to-Wagon & Truck Allocation + Live Monitor"}
             </h4>
+            {supportListsUnavailable.length > 0 && <div className="flex flex-wrap items-center gap-2 rounded-lg bg-amber-50 p-2 text-xs text-amber-900">
+              <p role="status">The {supportListsUnavailable.join(" and ")} list{supportListsUnavailable.length > 1 ? "s" : ""} could not load. If retrying does not help, ask your administrator to check your access.</p>
+              <button type="button" disabled={supportListsLoading} onClick={() => void loadSupportingLists()} className="min-h-10 font-semibold underline disabled:opacity-60">
+                {supportListsLoading ? "Retrying…" : "Retry gang and truck lists"}
+              </button>
+            </div>}
             <ReceiptWagonAssignment key={`${kind}-${selectedOp.id}`} kind={kind} operation={selectedOp} wagons={wagons} gangs={gangs}
               trucks={trucks} activities={filteredActivities} onAssigned={() => loadSelected(selectedOp.id)} />
             {kind === "RECEIPT" && <p className="text-sm text-slate-600">Select a wagon, gang, work activity and allotted bags. After the gang finishes, choose Record work done for that allotment below.</p>}

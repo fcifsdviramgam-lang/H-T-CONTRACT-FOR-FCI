@@ -51,6 +51,35 @@ async function upload() {
 }
 
 describe("receipt dispatch sheet", () => {
+  it("keeps the receipt open and reloads unavailable gang and truck lists without losing selection", async () => {
+    const normal = api.getMockImplementation()!;
+    let listsReady = false;
+    api.mockImplementation(async (path, options) => {
+      if (path === "/api/v1/operations?operation_kind=RECEIPT") return [operation];
+      if (path === "/api/v1/labour/gangs") {
+        if (!listsReady) throw new Error("Gang list unavailable");
+        return [{ id: 6, gang_code: "G6", gang_name: "Receipt gang", contractor_id: 2, assigned_depot_id: 1, availability_status: "AVAILABLE" }];
+      }
+      if (path === "/api/v1/trucks") {
+        if (!listsReady) throw new Error("Truck list unavailable");
+        return [{ id: 7, registration_number: "GJ00DS0001", contractor_id: 2, status: "AVAILABLE" }];
+      }
+      return normal(path, options);
+    });
+    render(<OperationsPage kind="RECEIPT" user={user} masters={masters} lang="en" onOfflineQueued={vi.fn()} onRefreshMasters={vi.fn().mockResolvedValue(undefined)} />);
+    fireEvent.click(await screen.findByRole("button", { name: /RCP-10/ }));
+    const allocation = await screen.findByRole("form", { name: "Assign gang to receipt wagon" });
+    await screen.findByText(/gang and truck lists could not load/);
+    expect((within(allocation).getByLabelText("Wagon") as HTMLSelectElement).matches(":disabled")).toBe(true);
+    listsReady = true;
+    fireEvent.click(screen.getByRole("button", { name: "Retry gang and truck lists" }));
+    await within(allocation).findByRole("option", { name: /Receipt gang/ });
+    expect(api.mock.calls.filter(([path]) => path === "/api/v1/operations/10")).toHaveLength(1);
+    fireEvent.change(within(allocation).getByLabelText("Work"), { target: { value: "DIRECT_WAGON_TO_TRUCK" } });
+    expect(within(allocation).getByRole("option", { name: "GJ00DS0001" })).toBeTruthy();
+    expect(screen.queryByText(/gang and truck lists could not load/)).toBeNull();
+  });
+
   it("lets a field user allot wagon work, then record the gang's actual work without creating a movement", async () => {
     const normal = api.getMockImplementation()!;
     const day = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
