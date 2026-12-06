@@ -113,12 +113,14 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({ kind, user, mast
   const [allocPlannedBags, setAllocPlannedBags] = useState("500");
 
   const loadList = async () => {
-    const [opList, gList, tList] = await Promise.all([
-      apiFetch<any[]>(`/api/v1/operations?operation_kind=${kind}`),
-      apiFetch<any[]>("/api/v1/labour/gangs"),
-      apiFetch<any[]>("/api/v1/trucks"),
-    ]);
+    // Operations are the primary content of this page. Keep them visible even
+    // when a field user's permissions block an optional gang or truck list.
+    const opList = await apiFetch<any[]>(`/api/v1/operations?operation_kind=${kind}`);
     setOps(opList);
+    const [gList, tList] = await Promise.all([
+      apiFetch<any[]>("/api/v1/labour/gangs").catch(() => []),
+      apiFetch<any[]>("/api/v1/trucks").catch(() => []),
+    ]);
     setGangs(gList);
     setTrucks(tList);
   };
