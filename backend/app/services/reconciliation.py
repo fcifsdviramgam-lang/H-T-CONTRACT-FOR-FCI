@@ -7,6 +7,7 @@ from app.models import (
     TruckTrip,
     HandlingTransaction,
     PhysicalMovement,
+    BagTransfer,
 )
 
 
@@ -57,7 +58,18 @@ def reconcile_wagon(db: Session, wagon: RailwayWagon) -> dict:
         wagon.status = "UNLOADING_COMPLETED" if wagon.operation.operation_kind == "RECEIPT" else "LOADING_COMPLETED"
 
     truck_trips = db.query(TruckTrip).filter(TruckTrip.wagon_id == wagon.id).all()
-    total_truck_loaded = sum(int(t.bags_loaded or 0) for t in truck_trips)
+    trip_entered_loaded = sum(int(t.bags_loaded or 0) for t in truck_trips)
+    has_ledger = db.query(BagTransfer.id).filter(BagTransfer.wagon_id == wagon.id).first() is not None
+    ledger_truck_loaded = 0
+    if has_ledger:
+        ledger_truck_loaded = int((
+            db.query(func.coalesce(func.sum(BagTransfer.bags), 0))
+            .join(HandlingTransaction, HandlingTransaction.id == BagTransfer.handling_transaction_id)
+            .filter(BagTransfer.wagon_id == wagon.id, BagTransfer.destination == "TRUCK",
+                    HandlingTransaction.approval_status != "CANCELLED")
+            .scalar()
+        ) or 0)
+    total_truck_loaded = ledger_truck_loaded if has_ledger else trip_entered_loaded
     total_truck_unloaded = sum(int(t.bags_unloaded or 0) for t in truck_trips)
 
     handling_volume = (
@@ -79,6 +91,8 @@ def reconcile_wagon(db: Session, wagon: RailwayWagon) -> dict:
         "excess_bags": wagon.excess_bags,
         "total_truck_trips": len(truck_trips),
         "total_truck_loaded_bags": total_truck_loaded,
+        "trip_entered_loaded_bags": trip_entered_loaded,
+        "truck_load_source": "BAG_LEDGER" if has_ledger else "TRUCK_TRIPS",
         "total_truck_unloaded_bags": total_truck_unloaded,
         "wagon_vs_truck_discrepancy": actual - total_truck_loaded,
         "total_handling_activity_volume_bags": int(handling_volume),

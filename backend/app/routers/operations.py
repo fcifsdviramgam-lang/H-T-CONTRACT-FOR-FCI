@@ -16,6 +16,7 @@ from app.models import (
     HandlingTransaction,
     HandlingTransactionRevision,
     PhysicalMovement,
+    BagTransfer,
     GangAssignment,
     OperationApproval,
     LabourGang,
@@ -47,6 +48,40 @@ from app.services.dispatch_sheet import read_dispatch_sheet, UPLOAD_LIMIT
 from app.services.references import document_reference
 
 router = APIRouter(prefix="/api/v1/operations", tags=["Operations (Receipt & Issue)"])
+LEDGER_BOUNDARY_ACTIVITIES = {
+    "DIRECT_WAGON_TO_TRUCK", "WAGON_TO_PLATFORM_PILLING", "PLATFORM_TO_TRUCK",
+    "WAGON_UNLOADING", "PILLING", "DE_PILLING",
+}
+
+
+def _bag_ledger(db: Session, wagon: RailwayWagon) -> dict:
+    """Expected bags are the transfer ceiling, not a verified opening count."""
+    rows = (db.query(BagTransfer, HandlingTransaction.approval_status)
+            .join(HandlingTransaction, HandlingTransaction.id == BagTransfer.handling_transaction_id)
+            .filter(BagTransfer.wagon_id == wagon.id).order_by(BagTransfer.id).all())
+    active = [row for row, status in rows if status != "CANCELLED"]
+    direct = sum(r.bags for r in active if r.source == "WAGON" and r.destination == "TRUCK")
+    platform_in = sum(r.bags for r in active if r.source == "WAGON" and r.destination == "PLATFORM")
+    platform_out = sum(r.bags for r in active if r.source == "PLATFORM")
+    trucks: dict[int, int] = {}
+    for row in active:
+        if row.destination == "TRUCK":
+            trucks[row.truck_id] = trucks.get(row.truck_id, 0) + row.bags
+    return {
+        "wagon_id": wagon.id, "wagon_number": wagon.wagon_number,
+        "planned_wagon_bags": wagon.expected_bags,
+        "unique_bags_moved_from_wagon": direct + platform_in,
+        "direct_to_truck_bags": direct,
+        "wagon_to_platform_bags": platform_in,
+        "platform_to_truck_bags": platform_out,
+        "planned_wagon_balance_bags": wagon.expected_bags - direct - platform_in,
+        "platform_balance_bags": platform_in - platform_out,
+        "truck_received_bags": sum(trucks.values()),
+        "trucks": [{"truck_id": truck_id, "bags": bags} for truck_id, bags in sorted(trucks.items())],
+        "transfers": [{"id": r.id, "handling_transaction_id": r.handling_transaction_id,
+                       "source": r.source, "destination": r.destination, "truck_id": r.truck_id,
+                       "bags": r.bags, "status": status} for r, status in rows],
+    }
 
 
 def _next_op_number(db: Session, kind: str, op_date: date) -> str:
@@ -541,6 +576,10 @@ def update_wagon(
     if not w:
         raise HTTPException(status_code=404, detail="Wagon not found.")
     enforce_operation_access(current_user, w.operation)
+    if db.query(BagTransfer.id).filter_by(wagon_id=w.id).first() and (
+        payload.actual_bags is not None or payload.actual_weight_mt is not None
+    ):
+        raise HTTPException(409, "Wagon physical quantities are derived from its bag transfers.")
     if w.operation.is_locked or w.status == "VERIFIED":
         if not (current_user.role and current_user.role.code == "ADMIN"):
             raise HTTPException(status_code=403, detail="Verified/locked wagon cannot be modified by field user.")
@@ -901,6 +940,15 @@ def live_operation_monitor(operation_id: int, current_user: User = Depends(get_c
 
 
 # ---- Universal Handling Transactions ----
+@router.get("/wagons/{wagon_id}/bag-ledger")
+def get_wagon_bag_ledger(wagon_id: int, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    wagon = db.get(RailwayWagon, wagon_id)
+    if not wagon:
+        raise HTTPException(404, "Wagon not found.")
+    enforce_operation_access(current_user, wagon.operation)
+    return _bag_ledger(db, wagon)
+
+
 @router.get("/{operation_id}/transactions")
 def list_operation_transactions(operation_id: int, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     op = db.query(Operation).filter(Operation.id == operation_id).first()
@@ -933,6 +981,10 @@ def list_operation_transactions(operation_id: int, current_user: User = Depends(
             "weight_mt": str(t.weight_mt),
             "distance_km": str(t.distance_km) if t.distance_km is not None else None,
             "is_physical_stock_event": t.is_physical_stock_event,
+            "bag_transfer": (
+                {"source": transfer.source, "destination": transfer.destination, "truck_id": transfer.truck_id}
+                if (transfer := db.query(BagTransfer).filter_by(handling_transaction_id=t.id).one_or_none()) else None
+            ),
             "approval_status": t.approval_status,
             "is_locked": t.is_locked,
             "version": t.version,
@@ -960,13 +1012,76 @@ def create_handling_transaction(
     if payload.idempotency_key:
         existing = db.query(HandlingTransaction).filter(HandlingTransaction.idempotency_key == payload.idempotency_key).first()
         if existing:
-            if existing.operation_id != op.id or existing.actual_bags != payload.actual_bags or existing.activity_type_id != payload.activity_type_id:
+            transfer = db.query(BagTransfer).filter_by(handling_transaction_id=existing.id).one_or_none()
+            if (existing.operation_id != op.id or existing.actual_bags != payload.actual_bags
+                or existing.activity_type_id != payload.activity_type_id or existing.wagon_id != payload.wagon_id
+                or existing.truck_id != payload.truck_id or existing.source_location != payload.source_location
+                or existing.destination_location != payload.destination_location
+                or bool(transfer) != bool(payload.movement_source)
+                or (transfer and (transfer.source != payload.movement_source or transfer.destination != payload.movement_destination))):
                 raise HTTPException(409, 'This request key was already used for different handling details.')
             return {"id": existing.id, "transaction_code": existing.transaction_code, "deduplicated": True}
+
+    ledger_mode = payload.movement_source is not None or payload.movement_destination is not None
+    ledger_wagon = None
+    if ledger_mode:
+        if op.operation_kind != "RECEIPT":
+            raise HTTPException(400, "Bag transfers currently support receipt operations only.")
+        if not payload.idempotency_key:
+            raise HTTPException(400, "A request key is required for a bag transfer.")
+        if not payload.wagon_id or payload.actual_bags <= 0:
+            raise HTTPException(400, "Select a wagon and enter a positive bag count for the transfer.")
+        if (payload.movement_source, payload.movement_destination) not in {
+            ("WAGON", "TRUCK"), ("WAGON", "PLATFORM"), ("PLATFORM", "TRUCK")
+        }:
+            raise HTTPException(400, "Choose wagon to truck, wagon to platform, or platform to truck.")
+        if (payload.source_location.strip().upper() != payload.movement_source
+                or payload.destination_location.strip().upper() != payload.movement_destination):
+            raise HTTPException(400, "Location names must match the selected bag transfer.")
+        if payload.movement_destination == "TRUCK" and not payload.truck_id:
+            raise HTTPException(400, "Select a truck for a truck transfer.")
+        if payload.movement_destination == "PLATFORM" and payload.truck_id:
+            raise HTTPException(400, "A platform transfer cannot include a truck.")
+        if payload.truck_trip_id or payload.godown_id or payload.stack_number:
+            raise HTTPException(400, "This receipt ledger supports only wagon, platform, and truck locations.")
+        ledger_wagon = db.get(RailwayWagon, payload.wagon_id)
+        if ledger_wagon.commodity_id != op.commodity_id:
+            raise HTTPException(400, "Wagon commodity differs from the operation commodity.")
+        existing_ledger = db.query(BagTransfer.id).filter_by(wagon_id=payload.wagon_id).first()
+        if not existing_ledger and ledger_wagon.actual_bags:
+            raise HTTPException(409, "This wagon has a manually recorded actual count; reconcile it before starting a bag ledger.")
+        if not existing_ledger and db.query(PhysicalMovement.id).filter_by(wagon_id=payload.wagon_id).first():
+            raise HTTPException(409, "This wagon has legacy physical entries; reconcile them before starting a bag ledger.")
+        if not existing_ledger and (db.query(HandlingTransaction.id)
+            .join(HandlingActivityType, HandlingActivityType.id == HandlingTransaction.activity_type_id)
+            .filter(HandlingTransaction.wagon_id == payload.wagon_id,
+                    HandlingTransaction.approval_status != "CANCELLED",
+                    HandlingActivityType.code.in_(LEDGER_BOUNDARY_ACTIVITIES))
+            .first()):
+            raise HTTPException(409, "This wagon already has legacy boundary handling; reconcile it before starting a bag ledger.")
+        balances = _bag_ledger(db, ledger_wagon)
+        available = (balances["planned_wagon_balance_bags"] if payload.movement_source == "WAGON"
+                     else balances["platform_balance_bags"])
+        if payload.actual_bags > available:
+            raise HTTPException(409, f"Transfer exceeds available {payload.movement_source.lower()} bags ({available}).")
+        if payload.movement_source == "PLATFORM" and payload.record_physical_movement:
+            raise HTTPException(400, "Platform to truck does not record another physical receipt.")
+    elif payload.wagon_id and payload.record_physical_movement and db.query(BagTransfer.id).filter_by(wagon_id=payload.wagon_id).first():
+        raise HTTPException(409, "Use the bag ledger for this wagon; another physical receipt would double count stock.")
 
     activity = db.get(HandlingActivityType, payload.activity_type_id)
     if not activity or not activity.is_active or activity.category not in (op.operation_kind, 'BOTH'):
         raise HTTPException(400, 'Select an active activity for this operation kind.')
+    if ledger_mode:
+        required_activity = {
+            ("WAGON", "TRUCK"): "DIRECT_WAGON_TO_TRUCK",
+            ("WAGON", "PLATFORM"): "WAGON_TO_PLATFORM_PILLING",
+            ("PLATFORM", "TRUCK"): "PLATFORM_TO_TRUCK",
+        }[(payload.movement_source, payload.movement_destination)]
+        if activity.code != required_activity:
+            raise HTTPException(400, f"Select {required_activity} for this bag transfer.")
+    elif payload.wagon_id and db.query(BagTransfer.id).filter_by(wagon_id=payload.wagon_id).first() and activity.code in LEDGER_BOUNDARY_ACTIVITIES:
+        raise HTTPException(409, "Record this boundary work through the bag ledger to avoid counting it twice.")
     for model, identifier in ((Truck, payload.truck_id), (LabourGang, payload.gang_id)):
         if identifier is not None:
             record = db.get(model, identifier)
@@ -1011,7 +1126,7 @@ def create_handling_transaction(
         distance_km=payload.distance_km,
         start_time=payload.start_time,
         end_time=payload.end_time,
-        is_physical_stock_event=payload.record_physical_movement,
+        is_physical_stock_event=(payload.movement_source == "WAGON" if ledger_mode else payload.record_physical_movement),
         remarks=payload.remarks,
         entered_by_id=current_user.id,
         approval_status="SUBMITTED",
@@ -1020,7 +1135,16 @@ def create_handling_transaction(
     db.add(txn)
     db.flush()
 
-    if payload.record_physical_movement:
+    if ledger_mode:
+        db.add(BagTransfer(
+            handling_transaction_id=txn.id, operation_id=op.id, wagon_id=payload.wagon_id,
+            commodity_id=op.commodity_id, source=payload.movement_source,
+            destination=payload.movement_destination, truck_id=payload.truck_id,
+            bags=payload.actual_bags,
+        ))
+        db.flush()
+
+    if txn.is_physical_stock_event:
         pm = PhysicalMovement(
             handling_transaction_id=txn.id,
             operation_id=op.id,
@@ -1104,6 +1228,8 @@ def update_handling_transaction(
     if not txn:
         raise HTTPException(status_code=404, detail="Transaction not found.")
     enforce_operation_access(current_user, txn.operation)
+    if db.query(BagTransfer.id).filter_by(handling_transaction_id=txn.id).first():
+        raise HTTPException(409, "Bag transfer entries are immutable while balances depend on them.")
 
     if txn.operation.is_locked or txn.is_locked or txn.approval_status in ("VERIFIED", "APPROVED", "CANCELLED"):
         raise HTTPException(
@@ -1157,6 +1283,14 @@ def verify_handling_transaction(
         raise HTTPException(status_code=400, detail="Invalid verification action.")
     if txn.approval_status == 'CANCELLED':
         raise HTTPException(409, 'Cancelled entries cannot be reactivated.')
+    transfer = db.query(BagTransfer).filter_by(handling_transaction_id=txn.id).one_or_none()
+    if act == 'CANCELLED' and transfer:
+        if not payload.remarks or len(payload.remarks.strip()) < 5:
+            raise HTTPException(400, "Give a reason of at least five characters when reversing a bag transfer.")
+        if transfer.destination == "PLATFORM":
+            balance = _bag_ledger(db, db.get(RailwayWagon, transfer.wagon_id))["platform_balance_bags"]
+            if balance < transfer.bags:
+                raise HTTPException(409, "Reverse downstream platform-to-truck transfers first.")
     if act == 'RETURNED' and db.query(WorkslipTransactionLink.id).filter_by(handling_transaction_id=txn.id, is_active=True).first():
         raise HTTPException(409, 'Cancel the active workslip before returning its source entry.')
     prev = {"approval_status": txn.approval_status, "is_locked": txn.is_locked}
@@ -1202,6 +1336,8 @@ def authorize_transaction_correction(
     txn = _locked_transaction(db, txn_id)
     if not txn:
         raise HTTPException(status_code=404, detail="Transaction not found.")
+    if db.query(BagTransfer.id).filter_by(handling_transaction_id=txn.id).first():
+        raise HTTPException(409, "Bag transfer entries are immutable while balances depend on them.")
 
     already_workslipped = (
         db.query(func.coalesce(func.sum(WorkslipTransactionLink.included_bags), 0))

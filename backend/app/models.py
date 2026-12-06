@@ -560,6 +560,24 @@ class PhysicalMovement(Base):
     )
 
 
+class BagTransfer(Base):
+    """One immutable, wagon-scoped transfer linked to one handling entry."""
+    __tablename__ = "bag_transfers"
+
+    id = Column(Integer, primary_key=True)
+    handling_transaction_id = Column(Integer, ForeignKey("handling_transactions.id"), nullable=False, unique=True)
+    operation_id = Column(Integer, ForeignKey("operations.id", ondelete="CASCADE"), nullable=False, index=True)
+    wagon_id = Column(Integer, ForeignKey("railway_wagons.id"), nullable=False, index=True)
+    commodity_id = Column(Integer, ForeignKey("commodities.id"), nullable=False)
+    source = Column(String(20), nullable=False)
+    destination = Column(String(20), nullable=False)
+    truck_id = Column(Integer, ForeignKey("trucks.id"), nullable=True)
+    bags = Column(Integer, nullable=False)
+    created_at = Column(DateTime, default=utcnow, nullable=False)
+
+    __table_args__ = (CheckConstraint("bags > 0", name="ck_bag_transfer_positive"),)
+
+
 class HandlingTransaction(Base):
     """Universal Handling Activity Entry across Receipt & Issue operations."""
     __tablename__ = "handling_transactions"
