@@ -46,6 +46,34 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe("user work access", () => {
+  it("keeps contracts available when an unrelated master request fails, and retains them during a failed refresh", async () => {
+    fieldUser = { ...fieldUser, role: "ADMIN", role_name: "Administrator" };
+    const original = api.getMockImplementation()!;
+    let contractsUnavailable = false;
+    api.mockImplementation(async (path, options) => {
+      if (path === "/api/v1/masters/sidings") throw new Error("Siding service unavailable");
+      if (path === "/api/v1/contracts") {
+        if (contractsUnavailable) throw new Error("Contract service unavailable");
+        return [{ id: 12, contract_number: "NEW-CONTRACT-12", contractor_id: 2, depot_id: 1,
+          is_active: true, commencement_date: day, expiry_date: "2027-12-31" }];
+      }
+      return original(path, options);
+    });
+    render(<App />);
+    await screen.findByText("Work dashboard");
+    expect(screen.getByText(/sidings.*could not be refreshed|could not be refreshed: sidings/i)).toBeTruthy();
+    for (const tab of ["Receipt Operation", "Issue Operation", "Workslip Management", "Bill Management"]) {
+      fireEvent.click(screen.getAllByRole("button", { name: tab })[0]);
+      expect(await screen.findByRole("option", { name: /NEW-CONTRACT-12/ })).toBeTruthy();
+    }
+    fireEvent.click(screen.getAllByRole("button", { name: "Contracts & Rates" })[0]);
+    expect(await screen.findByRole("option", { name: "NEW-CONTRACT-12" })).toBeTruthy();
+    contractsUnavailable = true;
+    fireEvent.click(screen.getAllByRole("button", { name: "Refresh access" })[0]);
+    await screen.findByText(/could not be refreshed: sidings, contracts/i);
+    expect(screen.getByRole("option", { name: "NEW-CONTRACT-12" })).toBeTruthy();
+  });
+
   it("lets an administrator restore missing work functions while retaining assigned depots", async () => {
     render(<UserManagementPage masters={masters} />);
     fireEvent.click(await screen.findByRole("button", { name: "Edit work access" }));
