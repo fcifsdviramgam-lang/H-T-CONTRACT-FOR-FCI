@@ -128,7 +128,13 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({ kind, user, mast
   };
 
   const loadSelected = async (opId: number) => {
-    if (selectedOp?.id !== opId) setReceiptWork(null);
+    if (selectedOp?.id !== opId) {
+      setReceiptWork(null);
+      setTxnWagonId("");
+      setTxnTruckId("");
+      setBagLedger(null);
+      setMovementMode("ACTIVITY");
+    }
     const [detail, wList, txList, live] = await Promise.all([
       apiFetch<any>(`/api/v1/operations/${opId}`),
       apiFetch<any[]>(`/api/v1/operations/${opId}/wagons`),
