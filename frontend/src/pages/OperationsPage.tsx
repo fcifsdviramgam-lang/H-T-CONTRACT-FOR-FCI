@@ -102,6 +102,8 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({ kind, user, mast
   const [txnDest, setTxnDest] = useState(kind === "RECEIPT" ? "Truck / Platform" : "Wagon / Truck");
   const [txnBags, setTxnBags] = useState("");
   const [recordPhysical, setRecordPhysical] = useState(false);
+  const [movementMode, setMovementMode] = useState("ACTIVITY");
+  const [bagLedger, setBagLedger] = useState<any | null>(null);
   const [savingHandling, setSavingHandling] = useState(false);
   const handlingPending = useRef(false);
 
@@ -126,7 +128,13 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({ kind, user, mast
   };
 
   const loadSelected = async (opId: number) => {
-    if (selectedOp?.id !== opId) setReceiptWork(null);
+    if (selectedOp?.id !== opId) {
+      setReceiptWork(null);
+      setTxnWagonId("");
+      setTxnTruckId("");
+      setBagLedger(null);
+      setMovementMode("ACTIVITY");
+    }
     const [detail, wList, txList, live] = await Promise.all([
       apiFetch<any>(`/api/v1/operations/${opId}`),
       apiFetch<any[]>(`/api/v1/operations/${opId}/wagons`),
@@ -139,6 +147,18 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({ kind, user, mast
     setTxns(txList);
     setLiveRows(live);
   };
+
+  useEffect(() => {
+    if (kind !== "RECEIPT" || !selectedOp || !txnWagonId) {
+      setBagLedger(null);
+      return;
+    }
+    let active = true;
+    apiFetch<any>(`/api/v1/operations/wagons/${txnWagonId}/bag-ledger`)
+      .then((ledger) => { if (active) setBagLedger(ledger); })
+      .catch(() => { if (active) { setBagLedger(null); setMovementMode("ACTIVITY"); } });
+    return () => { active = false; };
+  }, [kind, selectedOp?.id, txnWagonId, txns.length]);
 
   useEffect(() => {
     setSelectedOp(null);
@@ -250,19 +270,36 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({ kind, user, mast
     handlingPending.current = true;
     setSavingHandling(true);
     setErr("");
+    const movementOptions: Record<string, string[]> = {
+      DIRECT: ["WAGON", "TRUCK", "DIRECT_WAGON_TO_TRUCK"],
+      PILLING: ["WAGON", "PLATFORM", "WAGON_TO_PLATFORM_PILLING"],
+      PLATFORM_TRUCK: ["PLATFORM", "TRUCK", "PLATFORM_TO_TRUCK"],
+    };
+    const movement = movementMode === "ACTIVITY" ? null : movementOptions[movementMode];
+    const activityId = movement
+      ? masters.activityTypes.find((a) => a.code === movement[2])?.id
+      : Number(txnActivityId);
+    if (!activityId || (movement && (!txnWagonId || (movement[1] === "TRUCK" && !txnTruckId)))) {
+      setErr("Select a wagon and, for truck transfers, a truck before saving.");
+      handlingPending.current = false;
+      setSavingHandling(false);
+      return;
+    }
     const payload = {
       operation_id: selectedOp.id,
       transaction_date: new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Kolkata",
         year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date()),
-      source_location: txnSource,
-      destination_location: txnDest,
+      source_location: movement?.[0] || txnSource,
+      destination_location: movement?.[1] || txnDest,
+      movement_source: movement?.[0],
+      movement_destination: movement?.[1],
       wagon_id: txnWagonId ? Number(txnWagonId) : undefined,
-      truck_id: txnTruckId ? Number(txnTruckId) : undefined,
+      truck_id: (movement?.[1] === "PLATFORM" ? undefined : txnTruckId ? Number(txnTruckId) : undefined),
       gang_id: txnGangId ? Number(txnGangId) : undefined,
-      activity_type_id: Number(txnActivityId),
+      activity_type_id: activityId,
       planned_bags: Number(txnBags || 0),
       actual_bags: Number(txnBags || 0),
-      record_physical_movement: recordPhysical,
+      record_physical_movement: movement ? false : recordPhysical,
     };
     saveLastQuickSelection({ txnWagonId, txnTruckId, txnGangId, txnActivityId, txnSource, txnDest });
     try {
@@ -721,12 +758,25 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({ kind, user, mast
                 <Repeat className="w-3.5 h-3.5" /> {t(lang, "repeatLast")}
               </button>
             </div>
+            {kind === "RECEIPT" && bagLedger && (
+              <div className="space-y-2">
+                <label className="block text-xs font-medium text-slate-700" htmlFor="bagMovementMode">Bag movement</label>
+                <select id="bagMovementMode" value={movementMode} onChange={(e) => { setMovementMode(e.target.value); setRecordPhysical(false); }} className={detailInput}>
+                  <option value="ACTIVITY">Activity only / legacy entry</option>
+                  <option value="DIRECT">Wagon → Truck (direct)</option>
+                  <option value="PILLING">Wagon → Platform</option>
+                  <option value="PLATFORM_TRUCK">Platform → Truck</option>
+                </select>
+                {movementMode !== "ACTIVITY" && <p className="text-xs text-slate-600">Choose a wagon below. Each transfer records handling and updates the bag ledger once. The wagon opening is its planned bag count.</p>}
+                {bagLedger && <p className="text-xs text-slate-700">Wagon moved: <strong>{bagLedger.unique_bags_moved_from_wagon}</strong> / {bagLedger.planned_wagon_bags} planned · Planned wagon remainder: <strong>{bagLedger.planned_wagon_balance_bags}</strong> · Platform balance: <strong>{bagLedger.platform_balance_bags}</strong> · Truck received: <strong>{bagLedger.truck_received_bags}</strong></p>}
+              </div>
+            )}
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-              <select required value={txnActivityId} onChange={(e) => { setTxnActivityId(e.target.value); setRecordPhysical(false); }} className="h-11 px-3 rounded-lg border border-slate-300 text-sm bg-white">
+              <select required={movementMode === "ACTIVITY"} disabled={movementMode !== "ACTIVITY"} value={movementMode === "ACTIVITY" ? txnActivityId : (masters.activityTypes.find((a) => a.code === ({ DIRECT: "DIRECT_WAGON_TO_TRUCK", PILLING: "WAGON_TO_PLATFORM_PILLING", PLATFORM_TRUCK: "PLATFORM_TO_TRUCK" } as Record<string, string>)[movementMode])?.id ?? "")} onChange={(e) => { setTxnActivityId(e.target.value); setRecordPhysical(false); }} className="h-11 px-3 rounded-lg border border-slate-300 text-sm bg-white">
                 <option value="">Select Handling Activity</option>
                 {filteredActivities.map((a) => <option key={a.id} value={a.id}>{lang === "hi" && a.name_hi ? a.name_hi : a.name}</option>)}
               </select>
-              <select value={txnWagonId} onChange={(e) => setTxnWagonId(e.target.value)} className="h-11 px-3 rounded-lg border border-slate-300 text-sm bg-white">
+              <select value={txnWagonId} onChange={(e) => { setTxnWagonId(e.target.value); setMovementMode("ACTIVITY"); setBagLedger(null); }} className="h-11 px-3 rounded-lg border border-slate-300 text-sm bg-white">
                 <option value="">Wagon (optional)</option>
                 {wagons.map((w) => <option key={w.id} value={w.id}>{w.wagon_number}</option>)}
               </select>
@@ -738,13 +788,13 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({ kind, user, mast
                 <option value="">Labour Gang (optional)</option>
                 {gangs.map((g) => <option key={g.id} value={g.id}>{g.gang_code} — {g.gang_name}</option>)}
               </select>
-              <input value={txnSource} onChange={(e) => setTxnSource(e.target.value)} placeholder="Source Location" className="h-11 px-3 rounded-lg border border-slate-300 text-sm" />
-              <input value={txnDest} onChange={(e) => setTxnDest(e.target.value)} placeholder="Destination Location" className="h-11 px-3 rounded-lg border border-slate-300 text-sm" />
+              {movementMode === "ACTIVITY" && <input value={txnSource} onChange={(e) => setTxnSource(e.target.value)} placeholder="Source Location" className="h-11 px-3 rounded-lg border border-slate-300 text-sm" />}
+              {movementMode === "ACTIVITY" && <input value={txnDest} onChange={(e) => setTxnDest(e.target.value)} placeholder="Destination Location" className="h-11 px-3 rounded-lg border border-slate-300 text-sm" />}
               <input required type="number" inputMode="numeric" min="0" value={txnBags} onChange={(e) => setTxnBags(e.target.value)} placeholder="Actual Bags Handled" className="h-11 px-3 rounded-lg border border-slate-300 text-sm font-bold" />
-              <label className="flex items-center gap-2 text-xs font-medium text-slate-700 px-2">
+              {movementMode === "ACTIVITY" && <label className="flex items-center gap-2 text-xs font-medium text-slate-700 px-2">
                 <input type="checkbox" checked={recordPhysical} onChange={(e) => setRecordPhysical(e.target.checked)} className="w-4 h-4" />
                 Record one physical stock movement (only if these bags have not already been counted)
-              </label>
+              </label>}
             </div>
             <button type="submit" disabled={savingHandling || selectedOp.is_locked} className="touch-btn bg-fci-700 hover:bg-fci-800 text-white text-sm disabled:opacity-50">{savingHandling ? "Saving…" : `${t(lang, "quickSave")} Activity`}</button>
           </form>

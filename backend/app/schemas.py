@@ -361,6 +361,8 @@ class HandlingTransactionCreate(BaseModel):
     start_time: Optional[datetime] = None
     end_time: Optional[datetime] = None
     record_physical_movement: bool = False
+    movement_source: Optional[str] = None  # WAGON or PLATFORM
+    movement_destination: Optional[str] = None  # PLATFORM or TRUCK
     damaged_bags: int = Field(default=0, ge=0)
     remarks: Optional[str] = None
     idempotency_key: Optional[str] = None

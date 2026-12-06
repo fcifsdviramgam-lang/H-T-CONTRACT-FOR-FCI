@@ -30,6 +30,19 @@ ACTIVE_TRIP_STATUSES = {
     "UNLOADING_IN_PROGRESS",
 }
 
+DISPATCHED_TRIP_STATUSES = {"IN_TRANSIT", "WAITING_FOR_UNLOADING", "UNLOADING_IN_PROGRESS", "TRIP_COMPLETED"}
+
+
+def _validate_truck_capacity(truck: Truck, bags_loaded: int, net_weight_mt: Decimal | None, status: str) -> None:
+    """Enforce configured vehicle limits before loading or dispatching a trip."""
+    if truck.capacity_bags is not None and bags_loaded > truck.capacity_bags:
+        raise HTTPException(400, f"Truck load exceeds its configured {truck.capacity_bags}-bag capacity.")
+    if truck.capacity_mt is not None:
+        if net_weight_mt is None and status in DISPATCHED_TRIP_STATUSES:
+            raise HTTPException(400, "Record net load weight before dispatching a truck with an MT capacity limit.")
+        if net_weight_mt is not None and Decimal(str(net_weight_mt)) > Decimal(str(truck.capacity_mt)):
+            raise HTTPException(400, f"Truck load exceeds its configured {truck.capacity_mt}-MT capacity.")
+
 
 @router.get("")
 def list_trucks(status: str | None = None, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
@@ -287,6 +300,7 @@ def create_truck_trip(payload: TruckTripCreate, request: Request, current_user: 
     net_wt = payload.net_weight_mt
     if net_wt is None and payload.gross_weight_mt is not None and payload.tare_weight_mt is not None:
         net_wt = max(Decimal("0.0000"), payload.gross_weight_mt - payload.tare_weight_mt)
+    _validate_truck_capacity(truck, payload.bags_loaded, net_wt, payload.status.upper())
 
     bal = max(0, payload.bags_loaded - payload.bags_unloaded)
     trip = TruckTrip(
@@ -335,7 +349,7 @@ def create_truck_trip(payload: TruckTripCreate, request: Request, current_user: 
 
 @router.patch("/trips/{trip_id}")
 def update_truck_trip(trip_id: int, payload: TruckTripUpdate, request: Request, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    trip = db.query(TruckTrip).filter(TruckTrip.id == trip_id).first()
+    trip = db.query(TruckTrip).filter(TruckTrip.id == trip_id).with_for_update().first()
     if not trip:
         raise HTTPException(status_code=404, detail="Truck trip not found.")
     if trip.operation:
@@ -361,6 +375,7 @@ def update_truck_trip(trip_id: int, payload: TruckTripUpdate, request: Request, 
         trip.status = payload.status.upper()
         if trip.truck:
             trip.truck.status = "AVAILABLE" if trip.status == "TRIP_COMPLETED" else trip.status
+    _validate_truck_capacity(trip.truck, trip.bags_loaded, trip.net_weight_mt, trip.status)
     if payload.discrepancy_notes is not None:
         trip.discrepancy_notes = payload.discrepancy_notes
     if payload.remarks is not None:

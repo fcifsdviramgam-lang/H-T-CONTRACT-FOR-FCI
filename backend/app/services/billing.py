@@ -26,6 +26,42 @@ def compute_effective_rate(
     return base.quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP)
 
 
+def calculate_item7_transport(
+    *,
+    loaded_weight_mt: Decimal,
+    certified_distance_km: Decimal,
+    first_five_per_mt: Decimal,
+    five_to_ten_per_mt_km: Decimal,
+    ten_to_twenty_per_mt_km: Decimal,
+    twenty_to_forty_per_mt_km: Decimal,
+    awarded_percentage: Decimal,
+    rounding_rule: str = "NEAREST_PAISA",
+) -> tuple[Decimal, Decimal]:
+    """Calculate Clause XIX Part I Item 7 from *supplied approved rates*.
+
+    The tender's page 81 distance note applies a 1 km minimum below 1 km and
+    nearest half-kilometre rounding above it. No rate or award is assumed here.
+    Returns (payable_distance_km, amount). This function is not a rate lookup.
+    """
+    weight = Decimal(str(loaded_weight_mt))
+    distance = Decimal(str(certified_distance_km))
+    percentage = Decimal(str(awarded_percentage))
+    rates = [Decimal(str(value)) for value in (
+        first_five_per_mt, five_to_ten_per_mt_km,
+        ten_to_twenty_per_mt_km, twenty_to_forty_per_mt_km,
+    )]
+    if weight <= 0 or distance <= 0 or distance > 40 or percentage < 0 or any(rate < 0 for rate in rates):
+        raise ValueError("Item 7 requires positive loaded weight, certified distance up to 40 km, and approved nonnegative rates.")
+    payable_distance = max(Decimal("1"), (distance * 2).quantize(Decimal("1"), rounding=ROUND_HALF_UP) / 2)
+    base_per_mt = (
+        rates[0]
+        + min(max(payable_distance - 5, Decimal("0")), Decimal("5")) * rates[1]
+        + min(max(payable_distance - 10, Decimal("0")), Decimal("10")) * rates[2]
+        + min(max(payable_distance - 20, Decimal("0")), Decimal("20")) * rates[3]
+    )
+    return payable_distance, apply_rounding(weight * base_per_mt * percentage / 100, rounding_rule)
+
+
 def calculate_line_amount(
     *,
     unit_of_measurement: str,

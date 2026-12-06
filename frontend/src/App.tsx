@@ -32,15 +32,18 @@ export default function App() {
   const [newPwd, setNewPwd] = useState("");
   const [pwdErr, setPwdErr] = useState("");
   const [accessError, setAccessError] = useState("");
+  const [masterDataError, setMasterDataError] = useState("");
   const [refreshingAccess, setRefreshingAccess] = useState(false);
   const [accessVersion, setAccessVersion] = useState(0);
 
   const mastersRequest = useRef(0);
+  const mastersOwnerToken = useRef<string | null>(null);
   const loadMasters = useCallback(async () => {
     const request = ++mastersRequest.current;
     const token = getToken();
     const fresh = { cache: "no-store" } as const;
-    const [depots, sidings, godowns, commodities, contractors, contracts, activityTypes] = await Promise.all([
+    const keys = ["depots", "sidings", "godowns", "commodities", "contractors", "contracts", "activityTypes"] as const;
+    const results = await Promise.allSettled([
       apiFetch<any[]>("/api/v1/masters/depots", fresh),
       apiFetch<any[]>("/api/v1/masters/sidings", fresh),
       apiFetch<any[]>("/api/v1/masters/godowns", fresh),
@@ -49,10 +52,32 @@ export default function App() {
       apiFetch<any[]>("/api/v1/contracts", fresh),
       apiFetch<any[]>("/api/v1/masters/activity-types", fresh),
     ]);
+    const failed = keys.filter((_, index) => results[index].status === "rejected");
     if (request === mastersRequest.current && token && getToken() === token) {
-      setMasters({ depots, sidings, godowns, commodities, contractors, contracts, activityTypes });
+      const sameUser = mastersOwnerToken.current === token;
+      setMasters((current) => {
+        const previous = sameUser ? current : EMPTY_MASTERS;
+        const next = { ...previous };
+        keys.forEach((key, index) => {
+          const result = results[index];
+          if (result.status === "fulfilled") next[key] = result.value;
+        });
+        return next;
+      });
+      mastersOwnerToken.current = token;
+      setMasterDataError(failed.length
+        ? `Some master data could not be refreshed: ${failed.join(", ")}. Retry when the connection is available.`
+        : "");
     }
+    return failed;
   }, []);
+
+  const refreshOperationMasters = useCallback(async () => {
+    const failed = await loadMasters();
+    if (failed.some((key) => ["contracts", "contractors", "depots"].includes(key))) {
+      throw new Error("Contract selection data could not be refreshed.");
+    }
+  }, [loadMasters]);
 
   useEffect(() => {
     if (!getToken()) {
@@ -87,6 +112,8 @@ export default function App() {
     setOfflineOwner(null);
     setUser(null);
     setMasters(EMPTY_MASTERS);
+    mastersOwnerToken.current = null;
+    setMasterDataError("");
     setActiveTab("dashboard");
     setAccessError("");
   };
@@ -175,22 +202,23 @@ export default function App() {
       refreshingAccess={refreshingAccess}
     >
       {accessError && <p role="alert" className="mb-4 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">{accessError}</p>}
+      {masterDataError && <p role="alert" className="mb-4 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">{masterDataError}</p>}
       {activeTab === "dashboard" && <DashboardPage user={user} masters={masters} lang={lang} />}
       {activeTab === "receipt" && (
-        <OperationsPage key={`RECEIPT-${accessVersion}`} onRefreshMasters={loadMasters} kind="RECEIPT" user={user} masters={masters} lang={lang} onOfflineQueued={() => setOfflineCount(getOfflineQueue().length)} />
+        <OperationsPage key={`RECEIPT-${accessVersion}`} onRefreshMasters={refreshOperationMasters} kind="RECEIPT" user={user} masters={masters} lang={lang} onOfflineQueued={() => setOfflineCount(getOfflineQueue().length)} />
       )}
       {activeTab === "issue" && (
-        <DailyIssuePage key={`ISSUE-${accessVersion}`} user={user} masters={masters} onRefreshMasters={loadMasters} />
+        <DailyIssuePage key={`ISSUE-${accessVersion}`} user={user} masters={masters} onRefreshMasters={refreshOperationMasters} />
       )}
       {activeTab === "labour" && <LabourManagementPage key={`LABOUR-${accessVersion}`} masters={masters} />}
       {activeTab === "truck" && <TruckManagementPage key={`TRUCK-${accessVersion}`} masters={masters} canImport={user.role === "ADMIN"} />}
       {activeTab === "workslip" && user.role === "ADMIN" && <WorkslipManagementPage masters={masters} />}
       {activeTab === "bill" && user.role === "ADMIN" && <BillManagementPage masters={masters} />}
-      {activeTab === "contract" && user.role === "ADMIN" && <ContractRatePage masters={masters} onRefreshMasters={loadMasters} />}
+      {activeTab === "contract" && user.role === "ADMIN" && <ContractRatePage masters={masters} onRefreshMasters={refreshOperationMasters} />}
       {activeTab === "users" && user.role === "ADMIN" && <UserManagementPage masters={masters} />}
       {activeTab === "reports" && user.role === "ADMIN" && <ReportsMISPage />}
       {activeTab === "audit" && user.role === "ADMIN" && <AuditTrailPage />}
-      {activeTab === "settings" && user.role === "ADMIN" && <SettingsPage masters={masters} onRefreshMasters={loadMasters} />}
+      {activeTab === "settings" && user.role === "ADMIN" && <SettingsPage masters={masters} onRefreshMasters={async () => { await loadMasters(); }} />}
     </Layout>
   );
 }
