@@ -156,7 +156,7 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({ kind, user, mast
     let active = true;
     apiFetch<any>(`/api/v1/operations/wagons/${txnWagonId}/bag-ledger`)
       .then((ledger) => { if (active) setBagLedger(ledger); })
-      .catch(() => { if (active) setBagLedger(null); });
+      .catch(() => { if (active) { setBagLedger(null); setMovementMode("ACTIVITY"); } });
     return () => { active = false; };
   }, [kind, selectedOp?.id, txnWagonId, txns.length]);
 
@@ -758,7 +758,7 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({ kind, user, mast
                 <Repeat className="w-3.5 h-3.5" /> {t(lang, "repeatLast")}
               </button>
             </div>
-            {kind === "RECEIPT" && (
+            {kind === "RECEIPT" && bagLedger && (
               <div className="space-y-2">
                 <label className="block text-xs font-medium text-slate-700" htmlFor="bagMovementMode">Bag movement</label>
                 <select id="bagMovementMode" value={movementMode} onChange={(e) => { setMovementMode(e.target.value); setRecordPhysical(false); }} className={detailInput}>
@@ -776,7 +776,7 @@ export const OperationsPage: React.FC<OperationsPageProps> = ({ kind, user, mast
                 <option value="">Select Handling Activity</option>
                 {filteredActivities.map((a) => <option key={a.id} value={a.id}>{lang === "hi" && a.name_hi ? a.name_hi : a.name}</option>)}
               </select>
-              <select value={txnWagonId} onChange={(e) => setTxnWagonId(e.target.value)} className="h-11 px-3 rounded-lg border border-slate-300 text-sm bg-white">
+              <select value={txnWagonId} onChange={(e) => { setTxnWagonId(e.target.value); setMovementMode("ACTIVITY"); setBagLedger(null); }} className="h-11 px-3 rounded-lg border border-slate-300 text-sm bg-white">
                 <option value="">Wagon (optional)</option>
                 {wagons.map((w) => <option key={w.id} value={w.id}>{w.wagon_number}</option>)}
               </select>
