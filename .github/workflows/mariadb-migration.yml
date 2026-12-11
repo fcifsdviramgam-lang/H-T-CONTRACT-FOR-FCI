@@ -1,0 +1,61 @@
+name: Verify MariaDB migration
+on:
+  pull_request:
+  push:
+    branches: ['migration/**']
+permissions:
+  contents: read
+jobs:
+  migration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: test_user
+          POSTGRES_PASSWORD: isolated-ci-only
+          POSTGRES_DB: ht_test_source
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U test_user -d ht_test_source"
+          --health-interval 5s --health-timeout 5s --health-retries 15
+      mariadb:
+        image: mariadb:10.11
+        env:
+          MARIADB_ROOT_PASSWORD: isolated-ci-only
+          MARIADB_DATABASE: ht_test_target
+          MARIADB_USER: test_user
+          MARIADB_PASSWORD: isolated-ci-only
+        ports: ['3306:3306']
+        options: >-
+          --health-cmd "healthcheck.sh --connect --innodb_initialized"
+          --health-interval 5s --health-timeout 5s --health-retries 15
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+      - run: pip install -r requirements.txt
+      - name: Apply source PostgreSQL migrations
+        env:
+          DATABASE_URL: postgresql+psycopg2://test_user:isolated-ci-only@127.0.0.1/ht_test_source
+        run: alembic upgrade head
+      - name: Verify export, import, checksums, login and overwrite refusal
+        env:
+          HT_TEST_DATABASE_URL: postgresql+psycopg2://test_user:isolated-ci-only@127.0.0.1/ht_test_source
+          HT_MARIADB_TARGET_URL: mariadb+pymysql://test_user:isolated-ci-only@127.0.0.1/ht_test_target?charset=utf8mb4
+        run: pytest -q tests/test_database_driver.py tests/test_mariadb_migration.py
+      - name: Apply MariaDB migrations after import
+        env:
+          DATABASE_URL: mariadb+pymysql://test_user:isolated-ci-only@127.0.0.1/ht_test_target?charset=utf8mb4
+        run: alembic upgrade head
+      - name: Full application tests on isolated MariaDB
+        env:
+          HT_TEST_DATABASE_URL: mariadb+pymysql://test_user:isolated-ci-only@127.0.0.1/ht_test_target?charset=utf8mb4
+        run: pytest -q --junitxml=mariadb-results.xml

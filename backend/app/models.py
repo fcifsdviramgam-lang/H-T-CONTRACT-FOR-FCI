@@ -872,3 +872,19 @@ class AppSetting(Base):
 Index("ix_ht_op_activity", HandlingTransaction.operation_id, HandlingTransaction.activity_type_id)
 Index("ix_wtl_txn_active", WorkslipTransactionLink.handling_transaction_id, WorkslipTransactionLink.is_active)
 Index("ix_bwl_ws_active", BillWorkslipLink.workslip_id, BillWorkslipLink.is_active)
+
+# Keep PostgreSQL semantics when creating a fresh MariaDB database: transactional
+# foreign keys, Unicode, case-sensitive keys, long audit text and microseconds.
+# Variants leave the existing PostgreSQL/SQLite types unchanged.
+from sqlalchemy.dialects.mysql import DATETIME, LONGTEXT
+
+for _table in Base.metadata.tables.values():
+    for _dialect in ("mysql", "mariadb"):
+        _table.dialect_options[_dialect].update(
+            engine="InnoDB", charset="utf8mb4", collate="utf8mb4_bin"
+        )
+    for _column in _table.columns:
+        if isinstance(_column.type, DateTime):
+            _column.type = _column.type.with_variant(DATETIME(fsp=6), "mysql", "mariadb")
+        elif isinstance(_column.type, Text):
+            _column.type = _column.type.with_variant(LONGTEXT(), "mysql", "mariadb")
