@@ -10,14 +10,16 @@
 - Hostinger's connected account tools were unavailable in this session.
   Dashboard sign-in did not succeed. The site's cloud-browser access limitation
   prevents completing the import through that route.
+- The owner confirmed Web/Cloud hosting. Exact plan limits, existing site files
+  and database settings remain unverified because account access is blocked.
 - No production backup, production export, import, database cutover, DNS change,
   paid resource creation or deletion has been performed.
 
 ## Hosting compatibility
 
 The current backend is Python/FastAPI, not PHP or Node.js. Hostinger documents
-Python support on VPS hosting only. The existing subscription's plan has not
-been verified. A MariaDB database on Web/Cloud hosting does not itself run the
+Python support on VPS hosting only. The owner reports a Web/Cloud subscription.
+A MariaDB database on Web/Cloud hosting does not itself run the
 Python API. Do not overwrite `ketan365.store` with static assets and claim a
 complete migration.
 
@@ -122,3 +124,8 @@ export/import, copied-user login, auto-increment and duplicate-import refusal,
 followed by the full application test suite on MariaDB. These tests do not access
 the production databases. Local SQLite checks and SQL compilation alone do not
 prove a successful live migration.
+
+Both CI workflows set `TZ=Asia/Kolkata`, matching receipt/issue work-date
+validation and dashboard defaults. Otherwise, tests using `date.today()` on a
+UTC runner disagree with the app after midnight in India. This changes the test
+runner environment, not stored timestamps or the application's production clock.
