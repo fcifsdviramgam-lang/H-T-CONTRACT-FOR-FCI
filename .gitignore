@@ -14,4 +14,3 @@ audit-local/
 coverage.json
 *.dump
 *.backup
-migration-backups/
