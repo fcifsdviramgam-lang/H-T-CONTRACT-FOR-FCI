@@ -35,6 +35,9 @@ def normalize_database_url(url: str) -> str:
         return url.replace("postgres://", "postgresql+psycopg2://", 1)
     if url.startswith("postgresql://"):
         return url.replace("postgresql://", "postgresql+psycopg2://", 1)
+    for scheme in ("mysql", "mariadb"):
+        if url.startswith(f"{scheme}://"):
+            return url.replace(f"{scheme}://", f"{scheme}+pymysql://", 1)
     return url
 
 
